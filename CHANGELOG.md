@@ -6,6 +6,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [9.0.4] - 2026-11-27
+
+### Changed
+
+- The bundled skill's wide tables use the compact form (no alignment padding past 300
+  columns) that the bitranox table formatter writes since bitranox-skills 11.29.0, matching the
+  marketplace copy. Whitespace only.
+
 ## [9.0.3] - 2026-11-20
 
 ### Changed
