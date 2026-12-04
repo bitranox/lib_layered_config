@@ -1,13 +1,22 @@
 """Build a Windows permission wall that ``os.stat`` cannot see past.
 
-On Windows, ``os.stat`` of a directory the user may not open does not fail: CPython falls back
-to reading the entry from the parent directory's listing. A wall that makes ``stat`` raise has to
-deny BOTH - reading the directory's attributes, and listing its parent. Each DACL is saved first
-and put back afterwards, so the wall leaves nothing behind.
+On Windows, ``os.stat`` has three ways to the answer: a lookup by name
+(``GetFileInformationByName``, where Windows offers it), opening the directory, and reading its
+entry from the parent directory's listing. A wall that makes ``stat`` raise has to close all three:
 
-An elevated process still sees through it while it holds ``SeBackupPrivilege`` enabled (an OpenSSH
-session does), because ``stat`` opens with backup semantics. The wall therefore disables the backup
-and restore privileges for its own lifetime and restores their previous state afterwards.
+- Denying the directory's attributes closes the open, and denying the listing of its parent closes
+  the listing. The lookup by name honours those two entries only some of the time: on a current
+  Windows 11 it answers through them for minutes at a stretch, for every process on the machine at
+  once, so a wall built from them alone fails intermittently.
+- A lookup by name still has to pass through the parent, so the wall also denies traversing the
+  parent. Every user holds ``SeChangeNotifyPrivilege`` ("bypass traverse checking"), which skips
+  that check, so the wall disables it for its own lifetime.
+
+An elevated process also sees through the wall while it holds ``SeBackupPrivilege`` enabled (an
+OpenSSH session does), because ``stat`` opens with backup semantics, so the backup and restore
+privileges are disabled too. Each DACL is saved first and put back afterwards, and every privilege
+gets its previous state back, so the wall leaves nothing behind. The parent is denied as a whole:
+nothing the test still needs may live beside the walled directory.
 
 Contents:
     - ``stat_wall``: deny ``stat`` on a directory for the current user, for the duration.
@@ -31,7 +40,7 @@ if sys.platform == "win32":
     from contextlib import ExitStack
     from ctypes import wintypes
 
-    _BYPASS_PRIVILEGES = ("SeBackupPrivilege", "SeRestorePrivilege")
+    _BYPASS_PRIVILEGES = ("SeBackupPrivilege", "SeRestorePrivilege", "SeChangeNotifyPrivilege")
     _SE_PRIVILEGE_DISABLED = 0
     _TOKEN_ADJUST_PRIVILEGES = 0x0020
     _TOKEN_QUERY = 0x0008
@@ -44,6 +53,7 @@ if sys.platform == "win32":
     _TRUSTEE_IS_SID = 0
     _TRUSTEE_IS_USER = 1
     _FILE_LIST_DIRECTORY = 0x0001
+    _FILE_TRAVERSE = 0x0020
     _FILE_READ_ATTRIBUTES = 0x0080
 
     class _Luid(ctypes.Structure):
@@ -238,9 +248,10 @@ if sys.platform == "win32":
             if sid is None:
                 raise OSError("the process token names no user SID")
             with ExitStack() as walls:
-                # Entered in this order, the parent's entry is removed first on the way out.
+                # Entered in this order, the privileges come back first and the parent's entry goes
+                # next on the way out: putting the directory's own DACL back means traversing the parent.
                 walls.enter_context(_denied(directory, sid, _FILE_READ_ATTRIBUTES))
-                walls.enter_context(_denied(directory.parent, sid, _FILE_LIST_DIRECTORY))
+                walls.enter_context(_denied(directory.parent, sid, _FILE_LIST_DIRECTORY | _FILE_TRAVERSE))
                 walls.enter_context(_bypass_privileges_disabled(token))
                 yield
 

@@ -137,10 +137,12 @@ def test_a_missing_source_still_raises_file_not_found(
 def test_a_windows_appdata_that_cannot_be_checked_raises_instead_of_falling_back_to_localappdata(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    roaming = tmp_path / "AppData" / "Roaming"
-    local = tmp_path / "AppData" / "Local"
+    # The wall denies traversing Roaming's parent, so Local must not share it: a wall that also
+    # closed the fallback target would make the deploy raise whether or not it fell back.
+    roaming = tmp_path / "walled" / "Roaming"
+    local = tmp_path / "open" / "Local"
     roaming.mkdir(parents=True)
-    local.mkdir()
+    local.mkdir(parents=True)
     source = tmp_path / "config.toml"
     source.write_text("[service]\nport = 1\n", encoding="utf-8")
     # The override skips the check entirely, so only the plain APPDATA reaches the probe.
@@ -153,6 +155,7 @@ def test_a_windows_appdata_that_cannot_be_checked_raises_instead_of_falling_back
         # The wall must hold, or a pass would only mean the fallback was never offered.
         with pytest.raises(PermissionError):
             roaming.stat()
+        assert local.is_dir()
         with pytest.raises(PermissionError):
             # set_permissions=False skips deploy's own read of the configuration, which would
             # refuse the walled user layer first as a LayerLoadError.
