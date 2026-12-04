@@ -8,6 +8,7 @@ first access to ``display_config``; importing it by name, reading it as an attri
 
 from __future__ import annotations
 
+import ast
 import json
 import subprocess
 import sys
@@ -73,6 +74,40 @@ def test_display_config_by_name_and_by_attribute_is_the_adapter_function() -> No
 
     assert display_config is adapter_display_config
     assert lib_layered_config.display_config is adapter_display_config
+
+
+def _package_getattr() -> ast.FunctionDef:
+    tree = ast.parse(Path(lib_layered_config.__file__).read_text(encoding="utf-8"))
+    (function,) = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "__getattr__"]
+    return function
+
+
+def _called_name(call: ast.Call) -> str:
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    if isinstance(call.func, ast.Name):
+        return call.func.id
+    return ""
+
+
+@os_agnostic
+def test_the_lazy_import_is_a_literal_statement_a_freezer_can_follow() -> None:
+    # Nuitka drops the TYPE_CHECKING import and cannot evaluate importlib.import_module with a name
+    # read from a table, so a compiled program died with ModuleNotFoundError on first access.
+    function = _package_getattr()
+    imports = [
+        (node.level, node.module, [alias.name for alias in node.names])
+        for node in ast.walk(function)
+        if isinstance(node, ast.ImportFrom)
+    ]
+    dynamic = [
+        node
+        for node in ast.walk(function)
+        if isinstance(node, ast.Call) and _called_name(node) in {"import_module", "__import__"}
+    ]
+
+    assert imports == [(1, "adapters.display", ["display_config"])]
+    assert dynamic == []
 
 
 @os_agnostic

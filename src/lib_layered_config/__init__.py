@@ -26,7 +26,6 @@ System Role:
 
 from __future__ import annotations
 
-import importlib
 from typing import TYPE_CHECKING
 
 from .application.merge import MergeResult
@@ -86,24 +85,24 @@ from .testing import i_should_fail
 if TYPE_CHECKING:
     from .adapters.display import display_config
 
-#: Names exported on first access, each from the module named here. ``display_config`` needs Rich and
-#: rich-click, which a program that only reads configuration never uses: importing them eagerly cost
-#: about a third of ``import lib_layered_config``.
-_LAZY_EXPORTS = {"display_config": ".adapters.display"}
-
 
 def __getattr__(name: str) -> object:
-    """Import a lazily exported name on first access and keep it in the module namespace.
+    """Import ``display_config`` on first access and keep it in the module namespace.
+
+    ``display_config`` needs Rich and rich-click, which a program that only reads configuration never
+    uses: importing them eagerly cost about a third of ``import lib_layered_config``. The import is a
+    literal statement, not ``importlib.import_module`` with a name taken from a table, so a static
+    compiler such as Nuitka sees the dependency and bundles the adapter.
 
     Raises:
         AttributeError: *name* is not a name this package exports.
     """
-    module = _LAZY_EXPORTS.get(name)
-    if module is None:
+    if name != "display_config":
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    value = getattr(importlib.import_module(module, __name__), name)
-    globals()[name] = value
-    return value
+    from .adapters.display import display_config  # noqa: PLC0415 - lazy: keeps Rich out of the package import
+
+    globals()[name] = display_config
+    return display_config
 
 
 __all__ = [

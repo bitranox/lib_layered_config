@@ -6,10 +6,19 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [9.0.4] - 2026-11-27
+## [9.0.4] - 2026-12-04
+
+### Fixed
+
+- A program compiled with Nuitka no longer dies with
+  `ModuleNotFoundError: lib_layered_config.adapters.display` on first use of `display_config`. The
+  package still imports the display adapter, and with it Rich, only on first access, but now through
+  a literal import statement Nuitka can follow instead of `importlib.import_module` with a
+  module name taken from a table.
 
 ### Changed
 
+- The `yaml` extra requires PyYAML 6.0.4 or newer.
 - The bundled skill's wide tables use the compact form (no alignment padding past 300
   columns) that the bitranox table formatter writes since bitranox-skills 11.29.0, matching the
   marketplace copy. Whitespace only.

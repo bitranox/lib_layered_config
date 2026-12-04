@@ -79,15 +79,18 @@ def _type_checking_imports(tree: ast.Module) -> set[str]:
 
 
 def _lazy_exports(tree: ast.Module) -> set[str]:
-    """Names a module exports through its ``__getattr__``: the keys of its literal ``_LAZY_EXPORTS`` dict.
+    """Names a module exports through its ``__getattr__``: the names its literal imports there bind.
 
     Each must also be imported under ``if TYPE_CHECKING:``, so a type checker resolves it.
     """
     for node in tree.body:
-        if "_LAZY_EXPORTS" in _assigned_names(node):
-            assert isinstance(node, (ast.Assign, ast.AnnAssign)), "_LAZY_EXPORTS must be assigned"
-            assert isinstance(node.value, ast.Dict), "_LAZY_EXPORTS must be a literal dict"
-            names = {ast.literal_eval(key) for key in node.value.keys if key is not None}
+        if isinstance(node, ast.FunctionDef) and node.name == "__getattr__":
+            names = {
+                alias.asname or alias.name
+                for statement in ast.walk(node)
+                if isinstance(statement, ast.ImportFrom)
+                for alias in statement.names
+            }
             missing = names - _type_checking_imports(tree)
             assert not missing, f"lazily exported {sorted(missing)} not imported under TYPE_CHECKING"
             return names
