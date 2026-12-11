@@ -163,6 +163,18 @@ So for `slug="my-app"`, the key `database.host` is set by **`MY_APP___DATABASE__
   fields stay ints, and field validators still check the text. Quoting the value fixes only that one
   line, and the next digit-only value breaks startup again. Pin it with a test that writes a real
   `.env` through the real loader and asserts the raw value is an `int` before the model parses it.
+- A version-like value changes type with its digits: unquoted, `3.14` arrives as the float `3.14`
+  and `3.10` as the text `"3.10"`. `coerce_numbers_to_str` returns the float as `"3.14"` (lossless),
+  but a TOML file is different: an unquoted `3.10` there is the float `3.1` before any of this, and
+  nothing brings the `0` back. A process environment variable cannot force text, since its quotes
+  are part of the value (`MY_APP___BUILD__PYTHON='"3.14"'` arrives as `"3.14"`, quotes included).
+  So for a key that must stay text and can look like a number (a Python version), set it quoted:
+  in a config file, in `.env` (`BUILD__PYTHON="3.10"`), or in a `--set` that parses TOML values.
+  Give that one field a `@field_validator(..., mode="before")` that refuses any float with a
+  message saying to quote it there; it runs before the base class's `coerce_numbers_to_str`, which
+  stays right for every other field. The model cannot tell a lossless `3.14` from a TOML `3.1`
+  that was `3.10`, so an unquoted `MY_APP___BUILD__PYTHON=3.14` is refused too: the environment
+  has no spelling for this key, use `.env`, a config file or `--set`.
 - A `.env` key is the key path WITHOUT the prefix: `DATABASE__HOST=db1`. A `MY_APP___DATABASE__HOST` line in
   `.env` does not override `database.host`; it creates a separate `my_app` section. Case does not
   matter, and a single `_` stays inside a name: `CAL_STORE__HOST=h1` sets `cal_store.host`.
