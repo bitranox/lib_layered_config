@@ -27,20 +27,21 @@ Do not forget `defaults` (the lowest layer, seeded from an explicit `default_fil
 ## Install
 
 ```bash
-pip install lib_layered_config                  # TOML + JSON (rtoml/orjson below 3.14, else stdlib)
+pip install lib_layered_config                  # TOML + JSON (JSON: pydantic-core, every build)
 pip install "lib_layered_config[yaml]"          # add optional YAML support
-pip install "lib_layered_config[rtoml,orjson]"  # Python 3.14+ with the GIL only: the Rust parsers
+pip install "lib_layered_config[rtoml]"         # 3.14+ with the GIL only: the Rust TOML parser
 ```
 
-Requires Python 3.10+, free-threaded 3.14t and 3.15t included. Below Python 3.14, `rtoml` and
-`orjson` are installed and parse TOML and JSON. On 3.14+ a plain install leaves both out: they are
-the optional extras `rtoml` and `orjson` (installed on a GIL build, they are used), because neither
-ships a free-threaded build and importing one turns the GIL back on (your own `import orjson` does
-the same). Never install the extras on a free-threaded build: they have no free-threaded wheel, so
-pip builds them from source or fails, for nothing. Without them, and on every free-threaded
-interpreter even when they are installed, the library never imports them, parses TOML with `tomli`
-(a dependency on 3.14 and 3.14t) or stdlib `tomllib` (3.15+) and JSON with stdlib `json`, and the
-GIL stays off. Both backends give the same values and refuse the same files, except TOML depth: a
+Requires Python 3.10+, free-threaded 3.14t and 3.15t included. JSON is read and written with
+`pydantic-core`, which comes with the `pydantic` dependency, on every build, free-threaded ones
+included; there is no JSON extra. Below Python 3.14, `rtoml` is installed and parses TOML. On 3.14+
+a plain install leaves it out: it is the optional extra `rtoml` (installed on a GIL build, it is
+used), because it ships no free-threaded build and importing it turns the GIL back on (your own
+`import rtoml` does the same). Never install the extra on a free-threaded build: it has no
+free-threaded wheel, so pip builds it from source or fails, for nothing. Without it, and on every
+free-threaded interpreter even when it is installed, the library never imports it, parses TOML with
+`tomli` (a dependency on 3.14 and 3.14t) or stdlib `tomllib` (3.15+), and the GIL stays off. Both
+TOML backends give the same values and refuse the same files, except TOML depth: a
 single table header or inline table nested 81 to 100 levels deep (a dotted key up to 101 keys) loads
 without rtoml and is refused by rtoml; tables deeper than 101 levels are refused everywhere outside
 arrays, while inside an array of tables rtoml loads them and the other parsers refuse them. Install

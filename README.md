@@ -102,9 +102,10 @@ Full reference: **[docs/python-api.md](docs/python-api.md)**
 - **Configuration profiles** - test, staging, and production live in separate trees; select one by name (`profile="production"`) instead of hand-merging environments.
 - **`.d` directory support** - split configuration into multiple files using the Linux `.d` pattern (e.g., `config.d/10-database.toml`). Supports mixed formats (TOML, YAML, JSON) in the same directory.
 - **Easy deployment** - deploy configs to app, host, and user layers with smart conflict handling that protects user customizations through automatic backups (`.bak`) and UCF files (`.ucf`) for safe CI/CD updates.
-- **Fast parsing where it can run, free-threaded where it cannot** - TOML and JSON go through the Rust-based
-  `rtoml` and `orjson` below Python 3.14, and through `tomli` (3.14) or stdlib `tomllib` (3.15+) and stdlib
-  `json` on 3.14+ and on free-threaded builds (3.14t, 3.15t), with the same results either way.
+- **Fast parsing on every build, free-threaded included** - JSON goes through the Rust-based `pydantic-core`
+  everywhere (3.14t and 3.15t included). TOML goes through the Rust-based `rtoml` below Python 3.14, and
+  through `tomli` (3.14) or stdlib `tomllib` (3.15+) on 3.14+ and on free-threaded builds, with the same
+  results either way.
 - **Extensible formats** - TOML and JSON are built-in; YAML is available via the optional `yaml` extra.
 - **Automation-friendly CLI** - inspect, deploy, or scaffold configurations without writing Python.
 - **Structured logging** - adapters emit trace-aware events without polluting the domain layer.
@@ -116,16 +117,17 @@ Full reference: **[docs/python-api.md](docs/python-api.md)**
 pip install lib_layered_config
 # or with optional YAML support
 pip install "lib_layered_config[yaml]"
-# on Python 3.14+ with the GIL (never on a free-threaded build), opt back into the Rust-based parsers
-pip install "lib_layered_config[rtoml,orjson]"
+# on Python 3.14+ with the GIL (never on a free-threaded build), opt back into the Rust-based TOML parser
+pip install "lib_layered_config[rtoml]"
 ```
 
-> **Requires Python 3.10+**, free-threaded 3.14t and 3.15t included. Below 3.14 `rtoml` and `orjson` are
-> installed and used. From 3.14 they are optional extras, because neither ships a free-threaded build and
-> importing one would turn the GIL back on: without them, or on any free-threaded interpreter, the library
-> parses TOML with `tomli` (a dependency on 3.14) or stdlib `tomllib` (3.15+) and JSON with stdlib `json`,
-> refusing the same files the Rust parsers refuse. Do not install the extras on a free-threaded build: they have
-> no free-threaded wheel, and the library never imports them there. The one difference is TOML depth past 80
+> **Requires Python 3.10+**, free-threaded 3.14t and 3.15t included. JSON is read and written with
+> `pydantic-core` (it comes with the `pydantic` dependency) on every build. Below 3.14 `rtoml` is installed and
+> used for TOML. From 3.14 it is an optional extra, because it ships no free-threaded build and importing it
+> would turn the GIL back on: without it, or on any free-threaded interpreter, the library parses TOML with
+> `tomli` (a dependency on 3.14) or stdlib `tomllib` (3.15+), refusing the same files `rtoml` refuses. Do not
+> install the extra on a free-threaded build: it has no free-threaded wheel, and the library never imports it
+> there. The one difference is TOML depth past 80
 > levels: a single table header or inline table 81 to 100 levels deep (a dotted key up to 101 keys) loads there
 > and is refused by `rtoml`, while tables nested past 101 levels inside an array of tables load with `rtoml` and
 > are refused there.

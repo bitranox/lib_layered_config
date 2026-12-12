@@ -1,55 +1,41 @@
-"""The stdlib JSON codec answers like the orjson one, so a configuration behaves the same everywhere.
+"""Both JSON codecs answer by the library's rules, so a configuration behaves the same everywhere.
 
-orjson has no free-threaded build, and from Python 3.14 it is an optional extra, so many interpreters
-run the stdlib codec. Each test runs against every codec this interpreter has: the stdlib one
-always, the orjson one where orjson is installed (every Python below 3.14 in this repo's dev install).
-The expectations are orjson's behaviour, measured; the stdlib codec has to reproduce it.
+The pydantic-core codec reads and writes every document; the stdlib codec reads a document nested
+deeper than pydantic-core's own limit. Each test runs against both. The expectations are the
+library's rules; positions and spellings in them were measured from orjson 3.13.0.
 """
 
 from __future__ import annotations
 
 import datetime
 import enum
-import importlib.util
 import json
 import sys
 import uuid
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from lib_layered_config.domain.json_codec import (
+    CODEC,
     JSON_ENCODE_MAX_DEPTH,
     JSON_INT_MAX,
     JSON_INT_MIN,
     JSON_MAX_DEPTH,
     JsonCodec,
     JsonLoadError,
-    OrjsonCodec,
+    PydanticCoreCodec,
     StdlibCodec,
-    select_codec,
 )
 from tests.support.os_markers import os_agnostic
 
-if TYPE_CHECKING:
-    from types import ModuleType
-
-_ORJSON_INSTALLED = importlib.util.find_spec("orjson") is not None
 #: A backslash, built so no escape sequence is typed into this source.
 _B = chr(92)
 
 
-def _codecs() -> list[JsonCodec]:
-    codecs: list[JsonCodec] = [StdlibCodec()]
-    if _ORJSON_INSTALLED:
-        codecs.append(OrjsonCodec(importlib.import_module("orjson")))
-    return codecs
-
-
-CODECS = _codecs()
-_needs_orjson = pytest.mark.skipif(not _ORJSON_INSTALLED, reason="orjson is not installed on this interpreter")
+CODECS: list[JsonCodec] = [PydanticCoreCodec(), StdlibCodec()]
 
 
 def _codec_id(codec: JsonCodec) -> str:
@@ -129,7 +115,7 @@ def test_a_document_loads_to_the_same_value(codec: JsonCodec, text: str, expecte
         "empty",
     ],
 )
-def test_a_document_orjson_refuses_is_refused(codec: JsonCodec, text: str) -> None:
+def test_a_document_the_library_refuses_is_refused(codec: JsonCodec, text: str) -> None:
     with pytest.raises(JsonLoadError) as caught:
         codec.loads(text)
 
@@ -140,10 +126,10 @@ def test_a_document_orjson_refuses_is_refused(codec: JsonCodec, text: str) -> No
 @pytest.mark.parametrize("codec", CODECS, ids=_codec_id)
 @pytest.mark.parametrize("kind", ["list", "dict"])
 def test_nesting_up_to_the_limit_loads_and_one_more_is_too_deep(codec: JsonCodec, kind: str) -> None:
-    if isinstance(codec, StdlibCodec) and sys.version_info < (3, 12):
+    if sys.version_info < (3, 12):
         pytest.skip(
-            "the 3.10/3.11 C json scanner stops at sys.getrecursionlimit() (1000); there orjson is a "
-            "required dependency and no free-threaded build exists, so the stdlib codec never runs"
+            "both codecs read a document this deep with the stdlib parser, whose 3.10/3.11 C scanner "
+            "stops at sys.getrecursionlimit() (1000); there 1001 to 1024 levels are refused as too deep"
         )
 
     assert _depth_and_leaf(codec.loads(_nested_text(JSON_MAX_DEPTH, kind=kind))) == (JSON_MAX_DEPTH, 1)
@@ -158,7 +144,7 @@ def test_nesting_up_to_the_limit_loads_and_one_more_is_too_deep(codec: JsonCodec
 @pytest.mark.parametrize("codec", CODECS, ids=_codec_id)
 @pytest.mark.parametrize(
     ("text", "position"),
-    # Positions measured from orjson 3.13.0: the column is one past the bracket that goes too deep.
+    # The column is one past the bracket that goes too deep, as measured from orjson 3.13.0.
     [
         ("[" * 1025 + "1" + "]" * 1025, (1, 1026)),
         ("[" * 1100 + "1" + "]" * 1099, (1, 1026)),
@@ -167,7 +153,7 @@ def test_nesting_up_to_the_limit_loads_and_one_more_is_too_deep(codec: JsonCodec
     ],
     ids=["list", "later-syntax-error", "second-line", "brackets-in-a-string"],
 )
-def test_too_deep_is_reported_where_orjson_reports_it(codec: JsonCodec, text: str, position: tuple[int, int]) -> None:
+def test_too_deep_is_reported_one_past_the_bracket(codec: JsonCodec, text: str, position: tuple[int, int]) -> None:
     with pytest.raises(JsonLoadError) as caught:
         codec.loads(text)
 
@@ -215,13 +201,56 @@ _DUMPABLE: dict[str, object] = {
 }
 
 
-@os_agnostic
-@_needs_orjson
-@pytest.mark.parametrize("indent", [False, True], ids=["compact", "indented"])
-def test_both_codecs_write_the_same_text(indent: bool) -> None:
-    orjson_codec = OrjsonCodec(importlib.import_module("orjson"))
+#: How ``_DUMPABLE`` is written, measured from orjson 3.13.0; the text value is built from chr()
+#: so no control or separator character is typed into this source.
+_DUMPABLE_TEXT_JSON = (
+    '"quote '
+    + _B
+    + '" backslash '
+    + _B * 2
+    + " newline "
+    + _B
+    + "n tab "
+    + _B
+    + "t nul "
+    + _B
+    + "u0000 esc "
+    + _B
+    + "u001b del "
+    + chr(0x7F)
+    + " line-sep "
+    + chr(0x2028)
+    + " e-acute "
+    + chr(0xE9)
+    + '"'
+)
+_DUMPABLE_JSON = (
+    '{"text":' + _DUMPABLE_TEXT_JSON + ',"bounds":[-9223372036854775808,18446744073709551615,0,-1],'
+    '"floats":[1.5,-0.25,1e+22],"flags":[true,false,null],'
+    '"nested":{"a":{"b":[1,{"c":"d"}]},"empty_list":[],"empty_dict":{}},"tuple":[1,2],'
+    '"moment":"2026-10-29T07:32:05.123456+00:00","naive":"2026-10-29T07:32:00","day":"2026-10-29",'
+    '"clock":"07:32:00.000123","id":"00000000-0000-0000-0000-000000000001","colour":"red"}'
+)
 
-    assert StdlibCodec().dumps(_DUMPABLE, indent=indent) == orjson_codec.dumps(_DUMPABLE, indent=indent)
+
+@os_agnostic
+@pytest.mark.parametrize("codec", CODECS, ids=_codec_id)
+@pytest.mark.parametrize("indent", [False, True], ids=["compact", "indented"])
+def test_both_codecs_write_the_measured_text(codec: JsonCodec, indent: bool) -> None:
+    # The indented form is orjson's: two spaces, ": " after a key, no space before a line end.
+    expected = json.dumps(json.loads(_DUMPABLE_JSON), indent=2, ensure_ascii=False) if indent else _DUMPABLE_JSON
+
+    assert codec.dumps(_DUMPABLE, indent=indent) == expected
+
+
+@os_agnostic
+def test_pydantic_core_writes_a_small_float_in_the_measured_form() -> None:
+    assert PydanticCoreCodec().dumps([1e-7, 1e-5, 1e16]) == "[1e-7,0.00001,1e+16]"
+
+
+@os_agnostic
+def test_every_reader_and_writer_uses_the_pydantic_core_codec() -> None:
+    assert isinstance(CODEC, PydanticCoreCodec)
 
 
 @os_agnostic
@@ -254,7 +283,7 @@ def test_dumps_writes_nan_and_infinity_as_null(codec: JsonCodec) -> None:
         "surrogate-beside-a-refused-int",
     ],
 )
-def test_dumps_refuses_what_orjson_refuses(codec: JsonCodec, value: object) -> None:
+def test_dumps_refuses_what_the_library_does_not_write(codec: JsonCodec, value: object) -> None:
     with pytest.raises(TypeError):
         codec.dumps(value)
 
@@ -309,46 +338,15 @@ _JSON_VALUES = st.recursive(
 
 
 @os_agnostic
-@_needs_orjson
 @given(value=_JSON_VALUES)
 def test_both_codecs_load_any_document_to_the_same_value(value: object) -> None:
     text = json.dumps(value, ensure_ascii=False)
 
-    assert StdlibCodec().loads(text) == OrjsonCodec(importlib.import_module("orjson")).loads(text)
+    assert StdlibCodec().loads(text) == PydanticCoreCodec().loads(text)
 
 
 @os_agnostic
+@pytest.mark.parametrize("codec", CODECS, ids=_codec_id)
 @given(value=_JSON_VALUES)
-def test_the_stdlib_codec_reads_back_what_it_writes(value: object) -> None:
-    codec = StdlibCodec()
-
+def test_a_codec_reads_back_what_it_writes(codec: JsonCodec, value: object) -> None:
     assert codec.loads(codec.dumps(value)) == value
-
-
-def _never_import() -> ModuleType | None:
-    raise AssertionError("orjson must not be imported on a free-threaded interpreter")
-
-
-def _absent() -> ModuleType | None:
-    return None
-
-
-@os_agnostic
-def test_a_free_threaded_interpreter_never_imports_orjson() -> None:
-    assert isinstance(select_codec(free_threaded=True, import_orjson=_never_import), StdlibCodec)
-
-
-@os_agnostic
-def test_without_orjson_the_stdlib_codec_is_chosen() -> None:
-    assert isinstance(select_codec(free_threaded=False, import_orjson=_absent), StdlibCodec)
-
-
-@os_agnostic
-@_needs_orjson
-def test_with_orjson_and_the_gil_the_orjson_codec_is_chosen() -> None:
-    orjson = importlib.import_module("orjson")
-
-    def _installed() -> ModuleType | None:
-        return orjson
-
-    assert isinstance(select_codec(free_threaded=False, import_orjson=_installed), OrjsonCodec)

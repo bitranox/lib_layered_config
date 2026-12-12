@@ -1,11 +1,11 @@
 """A TOML or YAML integer outside JSON's range refuses the file.
 
-orjson writes an integer only from -2**63 to 2**64-1. rtoml reads up to 128 bits and PyYAML reads a
+JSON output carries an integer only from -2**63 to 2**64-1. rtoml reads up to 128 bits and PyYAML reads a
 hex literal of any width, so a config holding a wider integer loaded and then crashed every JSON
 view (``Config.to_json``, ``read_config_json``, ``display_config`` in JSON) with an uncaught
 ``TypeError: Integer exceeds 64-bit range``. The loader refuses the file instead, naming the file,
 where each such integer sits and its width, never its digits - the rule ``!!set`` and ``!!binary``
-already follow. JSON itself never reaches it: the JSON codec reads a wide integer as a float, as orjson does.
+already follow. JSON itself never reaches it: the JSON codec reads a wide integer as a float.
 """
 
 from __future__ import annotations

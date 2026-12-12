@@ -646,7 +646,7 @@ class JSONFileLoader(BaseFileLoader):
 
     Provide a drop-in parser for JSON configuration files.
 
-    Parses with the interpreter's JSON codec (orjson, or stdlib json with the same answers) and
+    Parses with the JSON codec (pydantic-core, under the library's rules) and
     delegates validation/logging to the base class.
     """
 
@@ -1171,7 +1171,7 @@ def _unserialisable_positions(data: object) -> list[str]:
 def _refuse_integers_json_cannot_carry(data: object, *, path: Path, file_format: FileFormat) -> None:
     """Refuse a document holding an integer outside ``-2**63 .. 2**64-1``.
 
-    orjson writes no integer outside that range, and rtoml reads up to 128 bits while PyYAML reads
+    JSON output carries no integer outside that range, and rtoml reads up to 128 bits while PyYAML reads
     a hex literal of any width: such a config loaded, then crashed every JSON view with an uncaught
     ``TypeError``. The error names the file and each integer's dotted position with its width, never
     its digits, which may be a secret and may run to thousands of characters.
@@ -1208,7 +1208,7 @@ def _refuse_integers_json_cannot_carry(data: object, *, path: Path, file_format:
 def _refuse_nesting_json_cannot_write(data: Mapping[str, object], *, path: Path, file_format: FileFormat) -> None:
     """Refuse a document nesting deeper than JSON output can write.
 
-    orjson writes at most 254 levels and ``read_config_json`` wraps the config in one more, so a
+    JSON output nests at most 254 levels and ``read_config_json`` wraps the config in one more, so a
     config may nest :data:`CONFIG_MAX_DEPTH` levels counted from its top-level table. A deeper
     document loaded, then crashed every JSON view with ``TypeError: Recursion limit reached``.
 

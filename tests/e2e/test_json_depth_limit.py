@@ -1,6 +1,6 @@
 """A value nested deeper than JSON output can write.
 
-orjson, and the stdlib codec matching it, write at most 254 levels, and ``read_config_json`` wraps
+The JSON codecs write at most 254 levels, and ``read_config_json`` wraps
 the config in one more, so a config may nest 253 levels counted from its top-level table. Deeper
 values used to load and then crash every JSON view with ``TypeError: Recursion limit reached``.
 An environment or ``.env`` value that deep now stays the text it was written as, and a file that

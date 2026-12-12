@@ -1,20 +1,24 @@
 [project]
 name = "lib_layered_config"
-version = "9.0.4"
+version = "9.1.0"
 description = "Cross-platform layered configuration loader for Python"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
   "rich-click>=1.9.9",
   "lib-cli-exit-tools>=2.5.0",
-  # orjson and rtoml have no free-threaded build (their source builds refuse one) and no marker
-  # tells a free-threaded 3.14 from a normal one, so from 3.14, the first release that supports
-  # free-threading, they are the optional "orjson" and "rtoml" extras; without them
-  # lib_layered_config.domain.json_codec falls back to stdlib json and
-  # adapters.file_loaders._toml_backend to tomli or tomllib, with the same answers. Make them
-  # unconditional again once both ship free-threaded wheels.
+  # rtoml has no free-threaded build (its source build refuses one) and no marker tells a
+  # free-threaded 3.14 from a normal one, so from 3.14, the first release that supports
+  # free-threading, it is the optional "rtoml" extra; without it
+  # adapters.file_loaders._toml_backend falls back to tomli or tomllib, with the same answers.
+  # Make it unconditional again once rtoml ships free-threaded wheels.
   "rtoml>=0.14.0; python_version < \"3.14\"",
-  "orjson>=3.13.0; python_version < \"3.14\"",
+  # The JSON codec (lib_layered_config.domain.json_codec; Rust, with free-threaded wheels).
+  # pydantic-core is imported directly, so it is named, without a version: pydantic pins its
+  # pydantic-core exactly, and a floor raised by the dependency update past that pin would make
+  # the project unresolvable.
+  "pydantic>=2.14.4",
+  "pydantic-core",
   # tomllib reads TOML 1.1 (which rtoml reads) only from 3.15; on 3.14 tomli, which has
   # free-threaded wheels, parses instead. 2.4.0 is the first tomli that reads TOML 1.1.
   "tomli>=2.5.0; python_version == \"3.14\"",
@@ -67,7 +71,7 @@ dev = [
   "coverage[toml]>=7.16.2",
   "httpx2>=2.14.0",
   "hypothesis>=6.168.5,<6.169; python_version<'3.11'",  # 6.169 requires Python 3.11
-  "hypothesis>=6.170.17; python_version>='3.11'",
+  "hypothesis>=6.170.29; python_version>='3.11'",
   "import-linter>=2.15",
   "bandit>=1.9.4",
   "pip-audit>=2.10.1",
@@ -81,13 +85,12 @@ dev = [
   "textual>=8.2.8",
   "twine>=7.0.0",
   "certifi>=2026.11.20",         # PYSEC-2026-4320
-  "filelock>=4.3.1; python_version >= '3.11'", # CVE-2026-112906, -112940, -112914, via cachecontrol; 4.2.1 needs 3.11, so 3.10 keeps 4.1.x
+  "filelock>=4.3.3; python_version >= '3.11'", # CVE-2026-112906, -112940, -112914, via cachecontrol; 4.2.1 needs 3.11, so 3.10 keeps 4.1.x
   "hatchling>=1.33.0",
 ]
 yaml = [
   "PyYAML>=6.0.4"
 ]
-orjson = ["orjson>=3.13.0"]
 rtoml = ["rtoml>=0.14.0"]
 
 [project.scripts]

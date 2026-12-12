@@ -6,6 +6,29 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [9.1.0] - 2026-12-12
+
+### Changed
+
+- JSON is read and written with pydantic-core (`pydantic_core.from_json` / `to_json`, through a
+  new dependency on `pydantic`) on every interpreter, free-threaded 3.14t and 3.15t included.
+  orjson is no longer a dependency and the `orjson` extra is gone: orjson ships no free-threaded
+  build and carries four unpatched advisories (PYSEC-2026-4403 to 4406). The rules stay as they
+  were: the same 64-bit integer range, the same nesting limits (1024 to read, 254 to write), the
+  same refusals at the same positions, and JSON output byte for byte as orjson wrote it (where
+  the stdlib codec wrote before, on 3.14+ without the extra, a small float now reads `1e-7` and
+  `0.00001` rather than `1e-07` and `1e-05`, the same values). A document nested
+  deeper than pydantic-core's own limit (about 200 levels) is read by the stdlib codec under the
+  same rules.
+- `lib_layered_config.domain.json_codec` exports `PydanticCoreCodec` in place of `OrjsonCodec` and
+  `select_codec`; `CODEC`, `dumps`, `loads`, `StdlibCodec` and `JsonLoadError` are unchanged.
+- On Python 3.10 and 3.11 a JSON document 1001 to 1024 levels deep is refused as too deep: the
+  stdlib parser that reads documents past pydantic-core's limit stops at Python's recursion limit
+  there.
+- On Windows pydantic-core stops writing at 98 levels, so a value nested 99 to 254 levels deep is
+  written by the stdlib codec; a small float in it is spelled `1e-07` rather than `1e-7`.
+- The bundled skill no longer offers the `[orjson]` extra.
+
 ## [9.0.4] - 2026-12-04
 
 ### Fixed

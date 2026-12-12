@@ -4,8 +4,8 @@ The package declares free-threading support (``Free Threading :: 3 - Stable``). 
 interpreter these threads truly run in parallel; under the GIL they still interleave. Either way
 each concurrent ``read_config`` must return exactly what a single-threaded read returns.
 
-On a free-threaded interpreter the package must also keep the GIL off: orjson and rtoml have no
-free-threaded build, and importing either would turn the GIL back on.
+On a free-threaded interpreter the package must also keep the GIL off: rtoml and orjson have no
+free-threaded build, and importing either would turn the GIL back on, so a read must load neither.
 """
 
 from __future__ import annotations
@@ -76,8 +76,8 @@ def test_concurrent_reads_all_return_the_single_threaded_result(
     assert set(results) == {(expected.to_json(), expected.to_json(redact=True))}
 
 
-#: Run in a fresh interpreter: a test module in the same worker may import rtoml or orjson itself
-#: (to compare backends), which would turn the GIL on for every later test in that process.
+#: Run in a fresh interpreter: a test module in the same worker may import rtoml itself (to compare
+#: TOML backends), which would turn the GIL on for every later test in that process.
 _GIL_PROBE = """
 import json, sys
 from lib_layered_config import read_config

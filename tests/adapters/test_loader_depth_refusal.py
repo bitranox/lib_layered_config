@@ -1,7 +1,7 @@
 """A file nested deeper than its parser allows says so, rather than calling the file invalid.
 
-Every parser stops at some nesting depth: rtoml at 80 levels, orjson at 1024, PyYAML at Python's
-recursion limit; the stdlib TOML and JSON backends keep rtoml's and orjson's limits. Reported as
+Every parser stops at some nesting depth: rtoml at 80 levels, the JSON codec at 1024, PyYAML at
+Python's recursion limit; the stdlib TOML backend keeps rtoml's limit. Reported as
 "<path> is not valid TOML", a well-formed file reads as broken and the user goes looking for a
 typo. The refusal names the depth instead, with the position when the parser gives one; a
 genuinely malformed file keeps the "is not valid" message.
@@ -18,7 +18,7 @@ import pytest
 from lib_layered_config.adapters.file_loaders._toml_backend import RtomlParser, TomliParser
 from lib_layered_config.adapters.file_loaders.structured import JSONFileLoader, TOMLFileLoader, YAMLFileLoader
 from lib_layered_config.domain.errors import InvalidFormatError
-from lib_layered_config.domain.json_codec import JsonCodec, OrjsonCodec, StdlibCodec
+from lib_layered_config.domain.json_codec import JsonCodec, PydanticCoreCodec, StdlibCodec
 from tests.support.os_markers import os_agnostic
 
 if TYPE_CHECKING:
@@ -78,15 +78,12 @@ def test_a_toml_file_nested_too_deep_says_so_with_tomllib(tmp_path: Path, text: 
 
 
 def _json_codecs() -> list[JsonCodec]:
-    codecs: list[JsonCodec] = [StdlibCodec()]
-    if importlib.util.find_spec("orjson") is not None:
-        codecs.append(OrjsonCodec(importlib.import_module("orjson")))
-    return codecs
+    return [PydanticCoreCodec(), StdlibCodec()]
 
 
 @os_agnostic
 @pytest.mark.parametrize("codec", _json_codecs(), ids=lambda codec: type(codec).__name__)
-def test_a_json_file_nested_too_deep_names_orjson_s_position(tmp_path: Path, codec: JsonCodec) -> None:
+def test_a_json_file_nested_too_deep_names_the_position(tmp_path: Path, codec: JsonCodec) -> None:
     deep = '{"x": ' + "[" * 1100 + "]" * 1100 + "}"
 
     path, message = _refusal(tmp_path, "deep.json", deep, JSONFileLoader(codec))
@@ -96,7 +93,7 @@ def test_a_json_file_nested_too_deep_names_orjson_s_position(tmp_path: Path, cod
 
 @os_agnostic
 @pytest.mark.parametrize("text", ['{"x": NaN}', '{"x": 1e400}'], ids=["nan", "infinity"])
-def test_the_stdlib_codec_calls_a_json_file_orjson_refuses_invalid(tmp_path: Path, text: str) -> None:
+def test_the_stdlib_codec_calls_a_json_file_with_nan_or_infinity_invalid(tmp_path: Path, text: str) -> None:
     path, message = _refusal(tmp_path, "bad.json", text, JSONFileLoader(StdlibCodec()))
 
     assert message == f"{path} is not valid JSON"

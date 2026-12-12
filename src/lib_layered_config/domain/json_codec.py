@@ -1,67 +1,59 @@
-"""JSON with orjson where it can run, and stdlib json where it cannot - with the same answers.
+"""JSON with pydantic-core, under one set of rules on every interpreter.
 
-orjson ships no free-threaded build: importing a build without free-threading support would turn
-the GIL back on, and from Python 3.14 orjson is an optional extra. On a free-threaded interpreter,
-or wherever orjson is not installed, every JSON view and every JSON document is handled by the
-standard library instead.
+pydantic-core (``pydantic_core.from_json`` and ``to_json``) reads and writes JSON on every build,
+the free-threaded ones included. This module puts the library's rules around it, so a
+configuration loads, is refused, and is written the same way everywhere:
 
-The stdlib codec reproduces orjson's behaviour where the two differ by default, so a configuration
-loads, is refused, and is written the same way on every interpreter. Measured differences it closes:
-
-- Reading: stdlib json accepts ``NaN``/``Infinity``, ``1e400`` (infinity), a lone surrogate escape
-  and nesting deeper than orjson's 1024 levels, and reads an integer outside ``-2**63 .. 2**64-1``
-  as an exact int where orjson reads a float. Each now answers as orjson does; a too-deep document
-  is refused at orjson's position even when a syntax error follows.
-- Writing: orjson writes NaN and infinity as ``null``; datetimes, dates and times as ISO text; a
-  UUID as its string and an Enum as its value; and refuses an integer outside the range above, a
-  non-string key, a type it does not know, and nesting deeper than 254 levels. So does the stdlib
-  codec.
+- Reading: ``NaN`` and ``Infinity``, a number that overflows to infinity (``1e400``), a lone
+  surrogate escape and nesting deeper than 1024 levels are refused; an integer outside
+  ``-2**63 .. 2**64-1`` is read as a float. pydantic-core itself stops at about 200 levels, so a
+  document nested deeper than that is read by :class:`StdlibCodec`, which applies the same rules.
+  pydantic-core also stops writing at a platform-dependent depth (98 levels on Windows, 254 on
+  Linux), so a value nested deeper than that is written by :class:`StdlibCodec` too.
+- Writing: NaN and infinity are written as ``null``; datetimes, dates and times as ISO text; a UUID
+  as its string and an Enum as its value. An integer outside the range above, a non-string key, a
+  type not listed here, and nesting deeper than 254 levels are refused.
 - Writing text with a lone surrogate - a POSIX path or name with a byte that is not UTF-8, which
-  Python carries as ``U+DC80``-``U+DCFF`` - both codecs write the byte as the four characters
-  ``\\xff`` (:func:`escape_lone_surrogates`), so a config under such a directory still prints;
-  orjson alone would refuse the whole document.
+  Python carries as ``U+DC80``-``U+DCFF`` - writes the byte as the four characters ``\\xff``
+  (:func:`escape_lone_surrogates`), so a config under such a directory still prints.
 
-Differences that remain:
+Differences between the two codecs:
 
 - A small float is spelled differently, valid JSON either way and the same value when read back:
-  stdlib json writes ``1e-07`` and ``1e-05`` where orjson writes ``1e-7`` and ``0.00001``.
-- A refusal from the stdlib parse hooks (``NaN``, ``Infinity``, ``1e400``, a lone surrogate) names
-  no position, and some syntax-error columns and messages differ by a character.
-- A document refused for two reasons can name a different one on each codec, while both refuse it:
-  nested past 1024 levels and holding ``NaN``, ``Infinity`` or ``1e400``, the stdlib codec names
-  the value even when the depth comes first; holding a lone surrogate before the deep part, it
-  names the depth. orjson reports an unclosed document 1026 to about 1100 levels deep as a memory
-  error rather than as too deep.
+  :class:`StdlibCodec` writes ``1e-07`` and ``1e-05`` where pydantic-core writes ``1e-7`` and
+  ``0.00001``.
+- A refusal message and some syntax-error columns differ. A refusal for a number that overflows
+  to infinity, and any refusal from :class:`StdlibCodec`'s parse hooks (``NaN``, ``Infinity``, a
+  lone surrogate), names no position.
 - On Python 3.10 and 3.11 the stdlib parser stops at Python's recursion limit (1000) instead of
-  1024 levels; orjson is a required dependency there, so the stdlib codec does not run.
-- Values only Python code can supply (tuples, a ``time`` with ``tzinfo``, a ``str`` subclass as a
-  key, dataclasses) are written by one codec and refused by the other.
+  1024 levels, so there a document 1001 to 1024 levels deep is refused as too deep.
+- On Windows a value nested 99 to 254 levels deep is written by :class:`StdlibCodec`, so a small
+  float in it is spelled the stdlib way.
 
 Contents:
     - ``JSON_INT_MIN`` / ``JSON_INT_MAX``: the integer range a JSON view writes.
-    - ``JsonCodec`` / ``OrjsonCodec`` / ``StdlibCodec``: the two backends behind one protocol.
+    - ``JsonCodec`` / ``PydanticCoreCodec`` / ``StdlibCodec``: the two backends behind one protocol.
     - ``JsonLoadError``: a refused document, with its position and whether it nests too deep.
-    - ``CODEC`` / ``dumps`` / ``loads``: the codec this interpreter uses, chosen once at import.
+    - ``CODEC`` / ``dumps`` / ``loads``: the codec every reader and writer uses.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import enum
-import importlib
 import json
 import math
 import re
-import sysconfig
 import uuid
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Final, Protocol, cast
 
+import pydantic_core
+
 from .source_position import SourcePosition
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
-    from types import ModuleType
+    from collections.abc import Iterable
 
 __all__ = [
     "CODEC",
@@ -72,27 +64,26 @@ __all__ = [
     "JSON_MAX_DEPTH",
     "JsonCodec",
     "JsonLoadError",
-    "OrjsonCodec",
+    "PydanticCoreCodec",
     "StdlibCodec",
     "dumps",
     "duplicate_keys",
     "escape_lone_surrogates",
     "loads",
     "nesting_depth",
-    "select_codec",
 ]
 
-#: The lowest integer a JSON view writes. orjson refuses anything outside ``-2**63 .. 2**64-1``,
-#: so a value beyond it either stays text (environment, .env) or refuses its file (TOML, YAML).
+#: The lowest integer a JSON view writes: anything outside ``-2**63 .. 2**64-1`` is refused, so a
+#: value beyond it either stays text (environment, .env) or refuses its file (TOML, YAML).
 JSON_INT_MIN: Final[int] = -(2**63)
 
 #: The highest integer a JSON view writes; see :data:`JSON_INT_MIN`.
 JSON_INT_MAX: Final[int] = 2**64 - 1
 
-#: The deepest nesting a JSON document may have when read; orjson refuses level 1025.
+#: The deepest nesting a JSON document may have when read; level 1025 is refused.
 JSON_MAX_DEPTH: Final[int] = 1024
 
-#: The deepest nesting a value may have when written; orjson refuses level 255.
+#: The deepest nesting a value may have when written; level 255 is refused.
 JSON_ENCODE_MAX_DEPTH: Final[int] = 254
 
 #: The deepest a config may nest, counting its top-level table as level 1. ``read_config_json``
@@ -105,7 +96,15 @@ CONFIG_MAX_DEPTH: Final[int] = JSON_ENCODE_MAX_DEPTH - 1
 #: keeping them away from ``int()`` keeps them away from Python's 4300-digit conversion limit.
 _MAX_INT_TEXT: Final[int] = 20
 
-_ORJSON_TOO_DEEP: Final[str] = "depth limit exceeded"
+#: How a pydantic-core parse error that stopped at its own nesting limit begins.
+_PYDANTIC_CORE_TOO_DEEP: Final[str] = "recursion limit exceeded"
+
+#: What a pydantic-core write error says when the value nests past its own, platform-dependent
+#: limit (measured with pydantic-core 2.50.5: 98 levels on Windows, 254 on Linux).
+_PYDANTIC_CORE_WRITE_TOO_DEEP: Final[str] = "Maximum serialization depth exceeded"
+
+#: The position a pydantic-core parse error names at its end.
+_PYDANTIC_CORE_POSITION: Final[re.Pattern[str]] = re.compile(r" at line (\d+) column (\d+)\Z")
 
 #: The UTF-16 surrogate range; a lone one has no UTF-8 encoding.
 _SURROGATE_FIRST: Final[int] = 0xD800
@@ -141,7 +140,7 @@ class JsonCodec(Protocol):
         """Return *value* as JSON: compact, or indented by two spaces.
 
         Raises:
-            TypeError: For a value orjson would not write.
+            TypeError: For a value the library does not write (see the module docstring).
         """
         ...
 
@@ -149,56 +148,143 @@ class JsonCodec(Protocol):
         """Return the value *text* holds.
 
         Raises:
-            JsonLoadError: For a document orjson would refuse.
+            JsonLoadError: For a document the library refuses (see the module docstring).
         """
         ...
 
 
-class _OrjsonModule(Protocol):
-    """The part of the ``orjson`` module the codec uses."""
+class PydanticCoreCodec:
+    """Read and write with pydantic-core, the codec every reader and writer uses.
 
-    OPT_INDENT_2: int
-
-    def dumps(self, obj: object, /, *, option: int | None = None) -> bytes: ...
-
-    def loads(self, obj: str, /) -> object: ...
-
-
-class OrjsonCodec:
-    """Read and write with orjson, the fast path on every build that can run it."""
-
-    def __init__(self, orjson: ModuleType) -> None:
-        """Bind the codec to the imported ``orjson`` module."""
-        self._orjson = cast("_OrjsonModule", orjson)
+    Examples:
+        >>> PydanticCoreCodec().dumps({"b": float("nan"), "a": 1e-7})
+        '{"b":null,"a":1e-7}'
+        >>> PydanticCoreCodec().loads("18446744073709551616")
+        1.8446744073709552e+19
+    """
 
     def dumps(self, value: object, *, indent: bool = False) -> str:
         """Return *value* as JSON text (see :class:`JsonCodec`).
 
-        orjson refuses text with a lone surrogate; on a refusal the value is written again with
-        every such text escaped (:func:`escape_lone_surrogates`), and a refusal for any other
-        reason stands. The second pass runs only on a refusal, so valid text costs nothing extra.
+        The shaping pass refuses what the library does not write and converts the rest into
+        types pydantic-core writes as they are, so its own conversions (a Decimal or a set to a
+        string or list, UTC as ``Z``) never apply.
         """
-        option = self._orjson.OPT_INDENT_2 if indent else 0
+        shaped = _json_shape(value, depth=0)
         try:
-            return self._orjson.dumps(value, option=option).decode()
-        except TypeError:  # orjson.JSONEncodeError subclasses it
-            # A refusal for any other reason refuses the escaped copy the same way.
-            return self._orjson.dumps(_escape_in(value, depth=0), option=option).decode()
+            return pydantic_core.to_json(shaped, indent=2 if indent else None).decode()
+        except pydantic_core.PydanticSerializationError as error:
+            if _PYDANTIC_CORE_WRITE_TOO_DEEP not in str(error):
+                raise
+            # The shaping pass already allowed this depth (up to JSON_ENCODE_MAX_DEPTH), so
+            # the value is the library's to write; the stdlib writer has no limit of its own
+            # below Python's recursion limit.
+            return _STDLIB.dumps(value, indent=indent)
 
     def loads(self, text: str) -> object:
-        """Return the value *text* holds (see :class:`JsonCodec`)."""
+        """Return the value *text* holds (see :class:`JsonCodec`).
+
+        pydantic-core refuses ``NaN``, ``Infinity`` and a lone surrogate escape itself
+        (``allow_inf_nan=False``) but reads ``1e400`` as infinity and an integer of any size
+        exactly, so the parsed value is checked for both afterwards.
+        """
         try:
-            return self._orjson.loads(text)
-        except json.JSONDecodeError as error:  # orjson.JSONDecodeError subclasses it
-            raise JsonLoadError(
-                str(error),
-                position=SourcePosition(error.lineno, error.colno),
-                too_deep=str(error).startswith(_ORJSON_TOO_DEEP),
-            ) from error
+            value: object = pydantic_core.from_json(text, allow_inf_nan=False)
+        except ValueError as error:
+            message = str(error)
+            if message.startswith(_PYDANTIC_CORE_TOO_DEEP):
+                # pydantic-core stops at about 200 levels; the stdlib codec reads up to
+                # JSON_MAX_DEPTH under the same rules and reports a deeper document as too deep.
+                return _STDLIB.loads(text)
+            raise JsonLoadError(message, position=_pydantic_core_position(message)) from error
+        return _apply_number_rules(value)
+
+
+def _pydantic_core_position(message: str) -> SourcePosition | None:
+    """Return the line and column a pydantic-core parse error names at its end, if it names one.
+
+    Examples:
+        >>> _pydantic_core_position("expected value at line 2 column 8")
+        SourcePosition(line=2, column=8)
+        >>> _pydantic_core_position("EOF while parsing") is None
+        True
+    """
+    match = _PYDANTIC_CORE_POSITION.search(message)
+    return None if match is None else SourcePosition(int(match.group(1)), int(match.group(2)))
+
+
+def _apply_number_rules(value: object) -> object:
+    """Return *value* with every number read as the library reads it (see :func:`_number_rule`).
+
+    Containers are changed in place and walked with an explicit stack.
+
+    Raises:
+        JsonLoadError: For a number that is infinite, or an integer too large to be a float.
+    """
+    if not _is_container(value):
+        return _number_rule(value)
+    pending: list[object] = [value]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, dict):
+            mapping = cast("dict[object, object]", node)
+            for key, item in list(mapping.items()):
+                replaced = _visit(item, pending)
+                if replaced is not item:
+                    mapping[key] = replaced
+        elif isinstance(node, list):
+            items = cast("list[object]", node)
+            for index, item in enumerate(items):
+                replaced = _visit(item, pending)
+                if replaced is not item:
+                    items[index] = replaced
+    return value
+
+
+def _is_container(value: object) -> bool:
+    """Return whether *value* is a parsed object or array.
+
+    A predicate rather than an inline ``isinstance``: narrowing an ``object`` to ``dict | list``
+    leaves their item types unknown, and the callers only need to route the value, not use it.
+    """
+    return isinstance(value, (dict, list))
+
+
+def _visit(item: object, pending: list[object]) -> object:
+    """Queue a container on *pending*, or return a scalar as :func:`_number_rule` reads it."""
+    if _is_container(item):
+        pending.append(item)
+        return item
+    return _number_rule(item)
+
+
+def _number_rule(value: object) -> object:
+    """Return a scalar as the library reads it: an integer outside the 64-bit range as a float.
+
+    Raises:
+        JsonLoadError: For an infinite float, or an integer too large for a float.
+
+    Examples:
+        >>> _number_rule(2**64 - 1), _number_rule(2**64), _number_rule("x")
+        (18446744073709551615, 1.8446744073709552e+19, 'x')
+        >>> _number_rule(float("inf"))
+        Traceback (most recent call last):
+        lib_layered_config.domain.json_codec.JsonLoadError: number is infinity when parsed as double
+    """
+    if isinstance(value, float):
+        if math.isfinite(value):
+            return value
+        raise JsonLoadError("number is infinity when parsed as double")
+    if not isinstance(value, int) or isinstance(value, bool) or JSON_INT_MIN <= value <= JSON_INT_MAX:
+        return value
+    try:
+        return float(value)
+    except OverflowError as error:
+        raise JsonLoadError("number is infinity when parsed as double") from error
 
 
 class StdlibCodec:
-    """Read and write with stdlib json, answering as orjson does.
+    """Read and write with stdlib json, under the same rules as :class:`PydanticCoreCodec`.
 
     Examples:
         >>> StdlibCodec().dumps({"b": float("nan"), "a": 1})
@@ -210,7 +296,7 @@ class StdlibCodec:
     def dumps(self, value: object, *, indent: bool = False) -> str:
         """Return *value* as JSON text (see :class:`JsonCodec`)."""
         return json.dumps(
-            _orjson_shape(value, depth=0),
+            _json_shape(value, depth=0),
             ensure_ascii=False,
             indent=2 if indent else None,
             separators=None if indent else (",", ":"),
@@ -219,13 +305,13 @@ class StdlibCodec:
     def loads(self, text: str) -> object:
         """Return the value *text* holds (see :class:`JsonCodec`).
 
-        Depth is judged by a scan of the text, not by the parse: orjson stops at the first
-        bracket past :data:`JSON_MAX_DEPTH`, so a too-deep document is too deep even when a
-        syntax error follows, and the 3.10/3.11 parser hits Python's recursion limit first.
+        Depth is judged by a scan of the text, not by the parse: a document is too deep at the
+        first bracket past :data:`JSON_MAX_DEPTH`, even when a syntax error follows, and the
+        3.10/3.11 parser hits Python's recursion limit first.
         """
         try:
             value: object = json.loads(
-                text, parse_int=_orjson_int, parse_float=_finite_float, parse_constant=_refuse_constant
+                text, parse_int=_json_int, parse_float=_finite_float, parse_constant=_refuse_constant
             )
         except json.JSONDecodeError as error:
             _refuse_too_deep(text, end=error.pos)
@@ -240,11 +326,11 @@ class StdlibCodec:
         return value
 
 
-def _orjson_int(text: str) -> int | float:
-    """Read an integer literal the way orjson does: an int inside the 64-bit range, else a float.
+def _json_int(text: str) -> int | float:
+    """Read an integer literal as the library does: an int inside the 64-bit range, else a float.
 
     Examples:
-        >>> _orjson_int("18446744073709551615"), _orjson_int("18446744073709551616")
+        >>> _json_int("18446744073709551615"), _json_int("18446744073709551616")
         (18446744073709551615, 1.8446744073709552e+19)
     """
     if len(text) > _MAX_INT_TEXT:
@@ -254,7 +340,7 @@ def _orjson_int(text: str) -> int | float:
 
 
 def _finite_float(text: str) -> float:
-    """Read a number literal as a float, refusing one too large to be finite, as orjson does.
+    """Read a number literal as a float, refusing one too large to be finite.
 
     Examples:
         >>> _finite_float("1.5")
@@ -271,19 +357,19 @@ def _finite_float(text: str) -> float:
 
 
 def _refuse_constant(name: str) -> object:
-    """Refuse ``NaN``, ``Infinity`` and ``-Infinity``, which are not JSON and which orjson refuses."""
+    """Refuse ``NaN``, ``Infinity`` and ``-Infinity``, which are not JSON."""
     raise ValueError(f"{name} is not a JSON value")
 
 
 def _refuse_too_deep(text: str, *, end: int) -> None:
     """Refuse *text* when a bracket before *end* opens a level deeper than :data:`JSON_MAX_DEPTH`.
 
-    Scans the text rather than the parsed value, so the verdict and position match orjson's,
-    which stops at that bracket: a syntax error after it, or a parser that gives up earlier, does
-    not change them. Brackets inside strings, escaped quotes included, are not counted.
+    Scans the text rather than the parsed value, so the verdict and position are those of that
+    bracket: a syntax error after it, or a parser that gives up earlier, does not change them.
+    Brackets inside strings, escaped quotes included, are not counted.
 
     Raises:
-        JsonLoadError: At orjson's position, one column past the offending bracket.
+        JsonLoadError: One column past the offending bracket.
 
     Examples:
         >>> _refuse_too_deep('["[[["]', end=7)
@@ -312,18 +398,18 @@ def _refuse_too_deep(text: str, *, end: int) -> None:
             if depth > JSON_MAX_DEPTH:
                 raise JsonLoadError(
                     f"the document nests deeper than {JSON_MAX_DEPTH} levels",
-                    position=_orjson_position(text, index),
+                    position=_depth_error_position(text, index),
                     too_deep=True,
                 )
         elif char in "]}":
             depth -= 1
 
 
-def _orjson_position(text: str, index: int) -> SourcePosition:
-    """Return the line and column orjson reports for a depth refusal at *index*.
+def _depth_error_position(text: str, index: int) -> SourcePosition:
+    """Return the line and column a depth refusal at *index* names: one column past the bracket.
 
     Examples:
-        >>> _orjson_position("ab\\ncd[", 5)
+        >>> _depth_error_position("ab\\ncd[", 5)
         SourcePosition(line=2, column=4)
     """
     line_start = text.rfind("\n", 0, index) + 1
@@ -331,7 +417,7 @@ def _orjson_position(text: str, index: int) -> SourcePosition:
 
 
 def _refuse_lone_surrogates(value: object) -> None:
-    """Refuse a parsed document holding text with a lone surrogate, as orjson does.
+    """Refuse a parsed document holding text with a lone surrogate.
 
     Walks with an explicit stack: the document is as deep as the parser allowed, and a recursive
     walk would hit Python's recursion limit first.
@@ -362,31 +448,31 @@ def _refuse_lone_surrogate(text: str) -> None:
         raise JsonLoadError("the document holds a lone surrogate escape") from error
 
 
-def _orjson_shape(value: object, *, depth: int) -> object:
-    """Return *value* as stdlib json should write it to match orjson, refusing what orjson refuses.
+def _json_shape(value: object, *, depth: int) -> object:
+    """Return *value* built only from types JSON writes as they are, refusing what the library does not write.
 
     Raises:
         TypeError: For an integer outside the 64-bit range, a non-string key, an unknown type, or
             nesting deeper than :data:`JSON_ENCODE_MAX_DEPTH`.
     """
     if isinstance(value, (dict, list, tuple)):
-        return _orjson_container(cast("dict[object, object] | list[object] | tuple[object, ...]", value), depth=depth)
-    return _orjson_scalar(value)
+        return _json_container(cast("dict[object, object] | list[object] | tuple[object, ...]", value), depth=depth)
+    return _json_scalar(value)
 
 
-def _orjson_container(
+def _json_container(
     value: dict[object, object] | list[object] | tuple[object, ...], *, depth: int
 ) -> dict[str, object] | list[object]:
-    """Shape a container one level down (see :func:`_orjson_shape`)."""
+    """Shape a container one level down (see :func:`_json_shape`)."""
     if depth >= JSON_ENCODE_MAX_DEPTH:
         raise TypeError("Recursion limit reached")
     if not isinstance(value, dict):
-        return [_orjson_shape(item, depth=depth + 1) for item in value]
+        return [_json_shape(item, depth=depth + 1) for item in value]
     shaped: dict[str, object] = {}
     for key, item in value.items():
         if not isinstance(key, str):
             raise TypeError("Dict key must be str")
-        shaped[escape_lone_surrogates(key)] = _orjson_shape(item, depth=depth + 1)
+        shaped[escape_lone_surrogates(key)] = _json_shape(item, depth=depth + 1)
     return shaped
 
 
@@ -395,8 +481,8 @@ def escape_lone_surrogates(text: str) -> str:
 
     A lone surrogate is what a POSIX byte that is not UTF-8 becomes when Python decodes a path,
     name or environment entry with ``surrogateescape`` (``b"x\xff"`` reads as ``"x\udcff"``). It
-    has no UTF-8 form: orjson refuses it, and stdlib json with ``ensure_ascii=False`` would write
-    text no UTF-8 reader accepts. Such a byte becomes ``\xNN``, the byte on disk; any other lone
+    has no UTF-8 form: pydantic-core refuses it, and stdlib json with ``ensure_ascii=False`` would
+    write text no UTF-8 reader accepts. Such a byte becomes ``\xNN``, the byte on disk; any other lone
     surrogate (only Python code can pass one) becomes ``\uXXXX``. Text without one is returned
     as it is.
 
@@ -418,27 +504,8 @@ def _escape_surrogate(match: re.Match[str]) -> str:
     return f"\\u{code:04x}"
 
 
-def _escape_in(value: object, *, depth: int) -> object:
-    """Return *value* with every text inside it escaped (:func:`escape_lone_surrogates`).
-
-    Walks what orjson writes as JSON objects, arrays and strings; anything else is returned as it
-    is, and nesting past :data:`JSON_ENCODE_MAX_DEPTH` is left alone, since orjson refuses it anyway.
-    Two keys of one object that escape to the same text keep the later value, as the stdlib codec
-    does; no key the library builds holds a lone surrogate.
-    """
-    if isinstance(value, str):
-        return escape_lone_surrogates(value)
-    if depth >= JSON_ENCODE_MAX_DEPTH or not isinstance(value, (dict, list, tuple)):
-        return value
-    if isinstance(value, dict):
-        pairs = cast("dict[object, object]", value).items()
-        return {_escape_in(key, depth=depth): _escape_in(item, depth=depth + 1) for key, item in pairs}
-    items = [_escape_in(item, depth=depth + 1) for item in cast("list[object] | tuple[object, ...]", value)]
-    return tuple(items) if isinstance(value, tuple) else items
-
-
-def _orjson_scalar(value: object) -> object:
-    """Shape a scalar the way orjson writes it (see :func:`_orjson_shape`)."""
+def _json_scalar(value: object) -> object:
+    """Shape a scalar (see :func:`_json_shape`)."""
     if isinstance(value, (str, uuid.UUID)):
         # A str subclass (a str-valued Enum member) keeps its own text; a UUID becomes its string.
         return escape_lone_surrogates(value if isinstance(value, str) else str(value))
@@ -453,43 +520,15 @@ def _orjson_scalar(value: object) -> object:
     if isinstance(value, (dt.datetime, dt.date, dt.time)):
         return value.isoformat()
     if isinstance(value, enum.Enum):
-        return _orjson_scalar(cast("object", value.value))
+        return _json_scalar(cast("object", value.value))
     raise TypeError(f"Type is not JSON serializable: {type(value).__name__}")
 
 
-def _import_orjson() -> ModuleType | None:
-    # By name, not an import statement: orjson is absent from every 3.14+ environment of the dev
-    # install (no marker tells 3.14t from 3.14), and a static import would leave the type checker
-    # unable to resolve the module there.
-    try:
-        return importlib.import_module("orjson")
-    except ImportError:
-        return None
+#: Reads a document deeper than pydantic-core's own nesting limit (see :class:`PydanticCoreCodec`).
+_STDLIB: Final[StdlibCodec] = StdlibCodec()
 
-
-def select_codec(*, free_threaded: bool, import_orjson: Callable[[], ModuleType | None]) -> JsonCodec:
-    """Return the orjson codec when it can run here, else the stdlib codec.
-
-    Args:
-        free_threaded: Whether the interpreter is a free-threaded build. orjson is never imported
-            there: it has no free-threaded build, and importing one would re-enable the GIL.
-        import_orjson: Returns the ``orjson`` module, or ``None`` when it is not installed.
-
-    Examples:
-        >>> isinstance(select_codec(free_threaded=True, import_orjson=lambda: None), StdlibCodec)
-        True
-    """
-    if free_threaded:
-        return StdlibCodec()
-    orjson = import_orjson()
-    return StdlibCodec() if orjson is None else OrjsonCodec(orjson)
-
-
-#: The codec this interpreter uses, chosen once at import.
-CODEC: Final[JsonCodec] = select_codec(
-    free_threaded=bool(sysconfig.get_config_var("Py_GIL_DISABLED")),
-    import_orjson=_import_orjson,
-)
+#: The codec every reader and writer uses.
+CODEC: Final[JsonCodec] = PydanticCoreCodec()
 
 
 def dumps(value: object, *, indent: bool = False) -> str:
@@ -536,14 +575,14 @@ def _repeats_a_key(text: str) -> bool:
         repeated = repeated or len(table) != len(pairs)
         return table
 
-    json.loads(text, object_pairs_hook=count, parse_int=_orjson_int)
+    json.loads(text, object_pairs_hook=count, parse_int=_json_int)
     return repeated
 
 
 def duplicate_keys(text: str) -> list[str]:
     """Return the dotted position of every key *text* repeats within one object, sorted.
 
-    orjson and stdlib json both keep the last value of a repeated key without a word, so a parse
+    pydantic-core and stdlib json both keep the last value of a repeated key without a word, so a parse
     that keeps every pair is the only place the repeat can be seen. *text* must already have
     loaded through a codec: that parse has refused what this one would trip on (bad syntax, a
     constant, a nesting past :data:`CONFIG_MAX_DEPTH`).
@@ -556,7 +595,7 @@ def duplicate_keys(text: str) -> list[str]:
     """
     if not _repeats_a_key(text):
         return []
-    root: object = json.loads(text, object_pairs_hook=_ObjectPairs, parse_int=_orjson_int)
+    root: object = json.loads(text, object_pairs_hook=_ObjectPairs, parse_int=_json_int)
     found: list[str] = []
     pending: list[tuple[object, str]] = [(root, "")]
     while pending:

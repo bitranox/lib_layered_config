@@ -13,15 +13,13 @@ nests 254 levels, and the check must still hold for whatever a parser returns.
 
 from __future__ import annotations
 
-import importlib
-import importlib.util
 from typing import TYPE_CHECKING
 
 import pytest
 
 from lib_layered_config.adapters.file_loaders.structured import JSONFileLoader, TOMLFileLoader
 from lib_layered_config.domain.errors import InvalidFormatError
-from lib_layered_config.domain.json_codec import JsonCodec, OrjsonCodec, StdlibCodec
+from lib_layered_config.domain.json_codec import JsonCodec, PydanticCoreCodec, StdlibCodec
 from tests.support.os_markers import os_agnostic
 
 if TYPE_CHECKING:
@@ -124,10 +122,7 @@ def test_a_toml_document_past_a_bound_is_refused_with_its_message(
 
 
 def _json_codecs() -> list[JsonCodec]:
-    codecs: list[JsonCodec] = [StdlibCodec()]
-    if importlib.util.find_spec("orjson") is not None:
-        codecs.append(OrjsonCodec(importlib.import_module("orjson")))
-    return codecs
+    return [PydanticCoreCodec(), StdlibCodec()]
 
 
 def _arrays(depth: int) -> str:

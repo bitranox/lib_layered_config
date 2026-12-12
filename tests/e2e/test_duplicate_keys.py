@@ -7,7 +7,6 @@ adds its line and column), never a value, which may be a secret.
 
 from __future__ import annotations
 
-import importlib
 import importlib.util
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, TypeGuard
@@ -18,7 +17,7 @@ from lib_layered_config import read_config
 from lib_layered_config.adapters.file_loaders.structured import JSONFileLoader, YAMLFileLoader
 from lib_layered_config.core import LayerLoadError
 from lib_layered_config.domain.errors import InvalidFormatError
-from lib_layered_config.domain.json_codec import JsonCodec, OrjsonCodec, StdlibCodec
+from lib_layered_config.domain.json_codec import JsonCodec, PydanticCoreCodec, StdlibCodec
 from tests.support import create_layered_sandbox
 from tests.support.os_markers import os_agnostic
 
@@ -35,10 +34,7 @@ _needs_yaml = pytest.mark.skipif(not _YAML_INSTALLED, reason="PyYAML is not inst
 
 
 def _codecs() -> list[JsonCodec]:
-    codecs: list[JsonCodec] = [StdlibCodec()]
-    if importlib.util.find_spec("orjson") is not None:
-        codecs.append(OrjsonCodec(importlib.import_module("orjson")))
-    return codecs
+    return [PydanticCoreCodec(), StdlibCodec()]
 
 
 def _codec_id(codec: JsonCodec) -> str:
