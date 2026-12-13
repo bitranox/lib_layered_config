@@ -6,6 +6,12 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A JSON array or object value holding a byte that is not valid UTF-8 (a POSIX environment or
+  dotenv value, which Python decodes to a lone surrogate) is again kept as text. 9.1.0 handed such
+  text to pydantic-core, which raised `TypeError` for it, so loading the configuration failed.
+
 ## [9.1.0] - 2026-12-12
 
 ### Changed

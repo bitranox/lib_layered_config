@@ -101,6 +101,8 @@ def test_a_document_loads_to_the_same_value(codec: JsonCodec, text: str, expecte
         '{"' + _B + 'udc00":1}',
         '{"x": }',
         "",
+        '["a' + chr(0xDCFF) + '"]',
+        '{"k' + chr(0xDCFF) + '": 1}',
     ],
     ids=[
         "nan",
@@ -113,6 +115,8 @@ def test_a_document_loads_to_the_same_value(codec: JsonCodec, text: str, expecte
         "lone-key",
         "bad",
         "empty",
+        "raw-surrogate",
+        "raw-surrogate-key",
     ],
 )
 def test_a_document_the_library_refuses_is_refused(codec: JsonCodec, text: str) -> None:

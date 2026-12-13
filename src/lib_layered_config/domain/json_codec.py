@@ -189,7 +189,10 @@ class PydanticCoreCodec:
         exactly, so the parsed value is checked for both afterwards.
         """
         try:
-            value: object = pydantic_core.from_json(text, allow_inf_nan=False)
+            # Encoded first: a lone surrogate (a POSIX environment or argv byte that is not UTF-8,
+            # decoded with surrogateescape) then raises UnicodeEncodeError, a ValueError, and is
+            # refused like a lone surrogate escape; pydantic-core given the str raises TypeError.
+            value: object = pydantic_core.from_json(text.encode("utf-8"), allow_inf_nan=False)
         except ValueError as error:
             message = str(error)
             if message.startswith(_PYDANTIC_CORE_TOO_DEEP):
