@@ -98,7 +98,9 @@ def dotenv_entries(draw: DrawFn) -> dict[str, str]:
 
 
 @os_agnostic
-@settings(suppress_health_check=[HealthCheck.function_scoped_fixture])
+# deadline=None: each example writes and reads a file, so its time is the disk's, not the
+# loader's; on a loaded Windows host one example took 314 ms against the 200 ms default.
+@settings(deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(entries=dotenv_entries())
 def test_dotenv_loader_handles_random_namespace(entries: dict[str, str], tmp_path: Path) -> None:
     env_file = tmp_path / ".env"
