@@ -6,6 +6,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [9.1.1] - 2026-12-13
+
 ### Fixed
 
 - A JSON array or object value holding a byte that is not valid UTF-8 (a POSIX environment or
