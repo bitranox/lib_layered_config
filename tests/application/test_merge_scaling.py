@@ -12,6 +12,7 @@ Linux and Windows, best of three runs each), so a limit of 20x leaves room for n
 
 from __future__ import annotations
 
+import sys
 import time
 import tracemalloc
 from pathlib import Path
@@ -25,6 +26,12 @@ _SMALL = 1_000
 _LARGE = 8_000
 _MAX_GROWTH = 20.0
 _RUNS = 3
+
+#: The clock the merges are timed with. Off Windows the thread's CPU time: under a parallel test run
+#: on a loaded host, wall-clock time also counts the moments the thread waited for a CPU, and the
+#: growth read 24.7x for the linear merge (load average 105). Windows keeps the wall clock: its
+#: thread time advances in 15.6 ms ticks, too coarse for the small merge (about 40 ms).
+_CLOCK = time.perf_counter if sys.platform == "win32" else time.thread_time
 
 
 def _shapes(kind: str, count: int) -> tuple[dict[str, object], dict[str, object]]:
@@ -42,9 +49,9 @@ def _best_merge_seconds(kind: str, count: int) -> float:
             LayerSnapshot(Layer.APP, low, Path("/opt/app.toml")),
             LayerSnapshot(Layer.USER, high, Path("/opt/user.toml")),
         ]
-        started = time.perf_counter()
+        started = _CLOCK()
         result = merge_layers(layers)
-        timings.append(time.perf_counter() - started)
+        timings.append(_CLOCK() - started)
         assert len(result.data) == count
     return min(timings)
 
