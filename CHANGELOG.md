@@ -6,6 +6,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [9.2.0] - 2026-12-14
+
 ### Added
 
 - `read_file_layers(*, vendor, app, slug, system_root, layers=(Layer.APP, Layer.HOST),
