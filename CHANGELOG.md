@@ -6,6 +6,22 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `read_file_layers(*, vendor, app, slug, system_root, layers=(Layer.APP, Layer.HOST),
+  default_file=None, profile=None, max_profile_length=64, not_sensitive=None) -> Config` reads
+  only the file layers: the defaults file and the chosen app, host and user layers, with the app
+  and host layers under `system_root`, which the caller passes and no environment variable moves
+  (`LIB_LAYERED_CONFIG_ETC`, `LIB_LAYERED_CONFIG_MAC_APP_ROOT`, `LIB_LAYERED_CONFIG_PROGRAMDATA` and
+  `ProgramData` are not read). It never reads `.env` or applies `<SLUG>___` environment variables,
+  and reads the user layer only when `layers` names it. It is meant for settings that must come
+  only from what an administrator controls, such as an update source. The files load through the
+  same code as `read_config` (the same `config.d/` expansion, formats, merge order, provenance and
+  `not_sensitive` handling), and it raises the same `LayerLoadError` for a file that does not load
+  and `LayerRootNotAbsoluteError` for a relative root.
+- `DefaultPathResolver` takes an optional `system_root=`, which pins the app and host layers' root
+  (for reads and for `destination_for`) the same way.
+
 ## [9.1.1] - 2026-12-13
 
 ### Fixed

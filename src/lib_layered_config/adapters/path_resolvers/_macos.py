@@ -61,9 +61,9 @@ class MacOSStrategy(PlatformStrategy):
         """Return the base directory for system-wide Application Support.
 
         Returns:
-            ``/Library/Application Support`` or overridden root.
+            The pinned system root, else ``/Library/Application Support`` or its overridden root.
         """
-        return mac_app_root(self.ctx.env)
+        return self._system_root(lambda: mac_app_root(self.ctx.env))
 
     def _home_root(self) -> Path:
         """Return the base directory for user-level Application Support.

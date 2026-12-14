@@ -8,6 +8,8 @@ Contents:
     * :func:`lib_layered_config.core.read_config`
     * :func:`lib_layered_config.core.read_config_raw`, returning a
       :class:`~lib_layered_config.application.merge.MergeResult`
+    * :func:`lib_layered_config.core.read_file_layers`, the file layers only, under a system root
+      the caller passes
     * :func:`lib_layered_config.deploy.deploy_config`, with
       :func:`~lib_layered_config.deploy.deploy_config_paths` and
       :func:`~lib_layered_config.deploy.read_deploy_config`; ``deploy_config`` returns
@@ -41,6 +43,7 @@ from .core import (
     read_config,
     read_config_json,
     read_config_raw,
+    read_file_layers,
 )
 from .deploy import (
     DeployAction,
@@ -155,6 +158,7 @@ __all__ = [
     "read_config_json",
     "read_config_raw",
     "read_deploy_config",
+    "read_file_layers",
     "redact_mapping",
     "validate_profile_name",
 ]

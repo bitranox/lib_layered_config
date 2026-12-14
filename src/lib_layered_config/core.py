@@ -8,6 +8,8 @@ JSON output and CLI wiring.
 Contents:
     - ``read_config`` / ``read_config_json`` / ``read_config_raw``: public APIs used
       by library consumers and the CLI.
+    - ``read_file_layers``: the file layers only, the app and host ones under a system root the
+      caller passes (no ``.env``, no environment variables).
     - ``read_config_for_deploy``: the narrower read ``deploy_config`` uses to decide
       modes (not exported from the package root).
     - ``LayerLoadError``: wraps adapter failures with a consistent exception type.
@@ -27,7 +29,14 @@ import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from ._layers import collect_deploy_layers, collect_layers, merge_or_empty, parse_with_dot_d
+from ._layers import (
+    FILE_LAYERS,
+    collect_deploy_layers,
+    collect_file_layers,
+    collect_layers,
+    merge_or_empty,
+    parse_with_dot_d,
+)
 from .adapters.dotenv.default import DefaultDotEnvLoader
 from .adapters.env.default import DefaultEnvLoader, default_env_prefix
 from .adapters.path_resolvers.default import DefaultPathResolver
@@ -39,13 +48,13 @@ from .domain.errors import (
     NotFoundError,
     ValidationError,
 )
-from .domain.identifiers import DEFAULT_MAX_PROFILE_LENGTH
+from .domain.identifiers import DEFAULT_MAX_PROFILE_LENGTH, Layer
 from .domain.redaction import NotSensitiveKeys, redact_mapping
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Collection, Iterable, Sequence
 
-    from .application.merge import MergeResult
+    from .application.merge import LayerSnapshot, MergeResult
     from .domain.config import SourceInfo
 
 
@@ -314,8 +323,117 @@ def read_config_raw(
         start_dir=start,
         dotenv_path=_as_path(dotenv_path),
     )
-    # The layers are read lazily inside the merge's loop, so this one wrap covers a file that does
-    # not load and the merge's own refusal (nesting past its depth) alike.
+    return _merge_as_load_error(layers)
+
+
+def read_file_layers(
+    *,
+    vendor: str,
+    app: str,
+    slug: str,
+    system_root: str | Path,
+    layers: Collection[Layer] = (Layer.APP, Layer.HOST),
+    default_file: str | Path | None = None,
+    profile: str | None = None,
+    max_profile_length: int = DEFAULT_MAX_PROFILE_LENGTH,
+    not_sensitive: Iterable[str] | None = None,
+) -> Config:
+    """Return a :class:`Config` built from the file layers only, the app and host ones under *system_root*.
+
+    For settings that must come only from what an administrator controls (an update source, the
+    program an update installs): by default the defaults file and the app and host layers. The
+    app and host layers sit under *system_root*, which no environment variable moves (neither
+    ``LIB_LAYERED_CONFIG_ETC``, ``LIB_LAYERED_CONFIG_MAC_APP_ROOT``, ``LIB_LAYERED_CONFIG_PROGRAMDATA``
+    nor ``ProgramData``); below it the platform's own layout applies, as in :func:`read_config`.
+    ``.env`` is never read, the ``<SLUG>___`` environment variables are never applied, and there
+    is no override. The user layer is read only when *layers* names it, and then exactly as
+    :func:`read_config` reads it, from the user's own directories (``XDG_CONFIG_HOME``, ``APPDATA``
+    and the ``LIB_LAYERED_CONFIG_*`` user roots still apply to it).
+
+    The files load as :func:`read_config` loads them, sharing its code: the same ``.d``
+    expansion, formats, merge order and provenance, read lazily one file at a time.
+
+    Args:
+        vendor / app / slug: Identifiers, as for :func:`read_config`.
+        system_root: The folder the app and host layers sit under: ``/etc`` on Linux (the layers
+            read ``<root>/xdg/<slug>`` and ``<root>/<slug>``), ``/Library/Application Support`` on
+            macOS and ``%ProgramData%`` on Windows (both ``<root>/<Vendor>/<App>``). Take it from a
+            source the user cannot change.
+        layers: The filesystem layers to read, any of ``Layer.APP``, ``Layer.HOST`` and
+            ``Layer.USER``; they merge in that order whatever order they are given in.
+        default_file: Optional defaults file, the lowest layer, as for :func:`read_config`.
+        profile: Optional profile, with :func:`read_config`'s meaning: a ``profile/<name>/``
+            segment replaces the base paths of every layer read, so with a profile the base app,
+            host and user files are not read.
+        max_profile_length: As for :func:`read_config`.
+        not_sensitive: As for :func:`read_config`; the returned :class:`Config` carries it.
+
+    Returns:
+        Immutable configuration with provenance metadata.
+
+    Raises:
+        LayerLoadError: A file of these layers cannot be read, decoded or parsed.
+        LayerRootNotAbsoluteError: *system_root* is not an absolute path (a ``ValidationError``).
+        ValidationError: *layers* names a layer that is not a filesystem layer, or *vendor*, *app*,
+            *slug* or *profile* is refused.
+        TypeError: *layers* is a single layer, or *not_sensitive* a single str.
+
+    Examples:
+        >>> import sys
+        >>> from tempfile import TemporaryDirectory
+        >>> with TemporaryDirectory() as tmp:
+        ...     if sys.platform.startswith(("win", "darwin")):
+        ...         app_dir = Path(tmp) / "Acme" / "Demo"
+        ...     else:
+        ...         app_dir = Path(tmp) / "xdg" / "core-doctest-file-layers"
+        ...     app_dir.mkdir(parents=True)
+        ...     _ = (app_dir / "config.toml").write_text('[update]\\nshare = "srv"\\n', encoding="utf-8")
+        ...     config = read_file_layers(vendor="Acme", app="Demo", slug="core-doctest-file-layers", system_root=tmp)
+        >>> config.get("update.share"), config.origin("update.share")["layer"]
+        ('srv', 'app')
+    """
+    chosen = _file_layers(layers)
+    declared = NotSensitiveKeys.of(not_sensitive)
+    resolver = DefaultPathResolver(
+        vendor=vendor,
+        app=app,
+        slug=slug,
+        profile=profile,
+        max_profile_length=max_profile_length,
+        system_root=Path(system_root),
+    )
+    result = _merge_as_load_error(
+        collect_file_layers(resolver=resolver, default_file=_as_path(default_file or None), layers=chosen)
+    )
+    return _compose_config(result.data, result.provenance, not_sensitive=declared)
+
+
+def _file_layers(layers: Collection[Layer]) -> frozenset[Layer]:
+    """Return *layers* as a set, once every entry is a filesystem layer.
+
+    Raises:
+        TypeError: *layers* is a single layer (a ``Layer`` is a ``str``, so it would iterate as
+            characters).
+        ValidationError: An entry is not ``Layer.APP``, ``Layer.HOST`` or ``Layer.USER``.
+    """
+    if isinstance(layers, str):
+        raise TypeError(f"layers takes a collection of layers, not a single one: write ({layers!r},)")
+    refused = [layer for layer in layers if layer not in FILE_LAYERS]
+    if refused:
+        names = ", ".join(str(getattr(layer, "value", layer)) for layer in refused)
+        raise ValidationError(f"layers takes only the app, host and user layers, not: {names}")
+    return frozenset(layers)
+
+
+def _merge_as_load_error(layers: Iterable[LayerSnapshot]) -> MergeResult:
+    """Merge *layers* as they are read, reporting a file that does not load as :class:`LayerLoadError`.
+
+    The layers are read lazily inside the merge's loop, so this one wrap covers a file that does
+    not load and the merge's own refusal (nesting past its depth) alike.
+
+    Raises:
+        LayerLoadError: A file does not load, or the merge refuses the result.
+    """
     try:
         return merge_or_empty(layers)
     except InvalidFormatError as exc:
@@ -560,5 +678,6 @@ __all__ = [
     "read_config_for_deploy",
     "read_config_json",
     "read_config_raw",
+    "read_file_layers",
     "refuse_an_unusable_deploy_source",
 ]

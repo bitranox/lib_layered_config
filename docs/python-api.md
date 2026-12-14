@@ -812,6 +812,85 @@ print(f"Final configuration: {data}")
 
 ---
 
+### `read_file_layers`
+
+Return a `Config` built from the file layers only, with the app and host layers under a system root
+the caller passes. Use it for settings that must come only from what an administrator controls,
+such as an update source or the program an update installs: by default it reads the defaults file
+and the app and host layers, and nothing a user can set.
+
+- The app and host layers sit under `system_root`, and no environment variable moves it:
+  `LIB_LAYERED_CONFIG_ETC`, `LIB_LAYERED_CONFIG_MAC_APP_ROOT`, `LIB_LAYERED_CONFIG_PROGRAMDATA` and
+  `ProgramData` are not read. Below the root the platform's own layout applies, as for
+  `read_config`: `<root>/xdg/<slug>` and `<root>/<slug>` on Linux, `<root>/<Vendor>/<App>` on macOS
+  and Windows, with `hosts/<hostname>.toml` beside each.
+- `.env` is never read, the `<SLUG>___` environment variables are never applied, and there is no
+  override.
+- The user layer is read only when `layers` names it, and then as `read_config` reads it, from the
+  user's own directories (`XDG_CONFIG_HOME`, `APPDATA` and the user-root overrides apply to it).
+- The files load as `read_config` loads them, through the same code: the same `config.d/`
+  expansion, formats, merge order (defaults, app, host, user) and provenance, read one file at a
+  time.
+
+Take `system_root` from a source the user cannot change: `/etc` on Linux,
+`/Library/Application Support` on macOS, and on Windows the ProgramData folder the machine stores
+for all users (not the `ProgramData` variable of the process).
+
+**Parameters:**
+- `vendor` (str, required): Vendor namespace.
+- `app` (str, required): Application name.
+- `slug` (str, required): Configuration slug.
+- `system_root` (str | Path, required): The folder the app and host layers sit under. A path that is
+  not absolute raises `LayerRootNotAbsoluteError` (a `ValidationError`).
+- `layers` (Collection[Layer], optional): The filesystem layers to read, any of `Layer.APP`,
+  `Layer.HOST` and `Layer.USER`; they merge in that order whatever order they are given in. Any
+  other layer raises `ValidationError`; a single `Layer` instead of a collection raises `TypeError`.
+  Default: `(Layer.APP, Layer.HOST)`.
+- `default_file` (str | Path | None, optional): Path to the lowest-precedence defaults file, as for
+  `read_config`. Default: `None`.
+- `profile` (str | None, optional): Configuration profile name, as for `read_config`: a
+  `profile/<name>/` segment replaces the base paths of every layer read, so the base app, host and
+  user files are not read. Default: `None`.
+- `max_profile_length` (int, optional): As for `read_config`. Default: `64`
+  (`DEFAULT_MAX_PROFILE_LENGTH`).
+- `not_sensitive` (Iterable[str] | None, optional): As for `read_config`; the returned `Config`
+  carries the declaration. Default: `None`.
+
+**Returns:** `Config` - Immutable configuration with provenance.
+
+**Raises:** `LayerLoadError` when a file of these layers cannot be read, decoded or parsed;
+`LayerRootNotAbsoluteError` for a relative `system_root`; `ValidationError` for a refused layer,
+identifier or profile.
+
+**Example:**
+```python
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from lib_layered_config import Layer, read_file_layers
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    if sys.platform.startswith(("win", "darwin")):
+        app_dir = root / "Acme" / "MyApp"
+    else:
+        app_dir = root / "xdg" / "myapp"
+    app_dir.mkdir(parents=True)
+    (app_dir / "config.toml").write_text('[update]\nshare = "//server/updates"\n', encoding="utf-8")
+
+    config = read_file_layers(vendor="Acme", app="MyApp", slug="myapp", system_root=root)
+    print(config.get("update.share"), config.origin("update.share")["layer"])
+
+    # The user layer too, when the caller asks for it:
+    with_user = read_file_layers(
+        vendor="Acme", app="MyApp", slug="myapp", system_root=root, layers=(Layer.APP, Layer.HOST, Layer.USER)
+    )
+```
+**Output:** `//server/updates app`
+
+---
+
 ### Redaction helpers
 
 `is_sensitive(key)` decides by key name alone, so a size such as `max_token_bytes` is masked like a token.

@@ -64,12 +64,12 @@ class LinuxStrategy(PlatformStrategy):
         """Return ``<etc>/xdg/<slug>`` (the XDG system-wide default) then ``<etc>/<slug>``.
 
         Both are read, so a key set in both takes the ``/etc/<slug>`` value; a deploy writes the
-        first. ``<etc>`` is ``/etc`` or ``LIB_LAYERED_CONFIG_ETC``.
+        first. ``<etc>`` is the pinned system root, else ``LIB_LAYERED_CONFIG_ETC``, else ``/etc``.
 
         Returns:
             The two directories, the profile segment included.
         """
-        etc_root_dir = etc_root(self.ctx.env)
+        etc_root_dir = self._system_root(lambda: etc_root(self.ctx.env))
         profile_seg = self._profile_segment()
         return (etc_root_dir / "xdg" / self.ctx.slug / profile_seg, etc_root_dir / self.ctx.slug / profile_seg)
 

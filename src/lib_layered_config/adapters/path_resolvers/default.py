@@ -35,7 +35,13 @@ from ...domain.identifiers import (
 )
 from ...observability import log_debug, log_warn
 from .._path_probe import current_directory
-from ._base import HomeDirectoryUnknownError, PlatformContext, PlatformStrategy, deploy_destination
+from ._base import (
+    HomeDirectoryUnknownError,
+    PlatformContext,
+    PlatformStrategy,
+    deploy_destination,
+    rooted_system_root,
+)
 from ._dotenv import DotenvPathFinder
 from ._linux import LinuxStrategy
 from ._macos import MacOSStrategy
@@ -75,6 +81,7 @@ class DefaultPathResolver:
         platform: str | None = None,
         hostname: str | None = None,
         max_profile_length: int = DEFAULT_MAX_PROFILE_LENGTH,
+        system_root: Path | None = None,
     ) -> None:
         """Store context required to resolve filesystem locations.
 
@@ -95,15 +102,20 @@ class DefaultPathResolver:
                 ``host_layer_skipped_invalid_hostname`` instead of refusing.
             max_profile_length: Maximum allowed profile name length (default: 64).
                 A value above 255, or 0 or negative, uses the absolute maximum of 255 characters.
+            system_root: The folder the app and host layers sit under (``/etc`` on Linux,
+                ``/Library/Application Support`` on macOS, ``%ProgramData%`` on Windows). When given,
+                no environment variable moves it; ``None`` keeps the default and its overrides.
 
         Raises:
             ValueError: When vendor, app, slug, profile, or an explicit hostname contain invalid
                 path characters.
+            LayerRootNotAbsoluteError: *system_root* is not an absolute path (a ``ValueError`` too).
         """
         self.vendor = validate_vendor_app(vendor, "vendor")
         self.application = validate_vendor_app(app, "app")
         self.slug = validate_slug(slug)
         self.profile = validate_profile(profile, max_length=max_profile_length)
+        self.system_root = None if system_root is None else rooted_system_root(system_root)
         self.cwd = cwd if cwd is not None else current_directory()
         self.env = {**os.environ, **(env or {})}
         self.platform = resolver_platform(platform or sys.platform)
@@ -120,6 +132,7 @@ class DefaultPathResolver:
             env=self.env,
             host_file_name=self.host_file_name,
             profile=self.profile,
+            system_root=self.system_root,
         )
         self._strategy = self._select_strategy()
         self._dotenv_finder = DotenvPathFinder(self.cwd, self._strategy)

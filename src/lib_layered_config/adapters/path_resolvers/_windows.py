@@ -127,9 +127,9 @@ class WindowsStrategy(PlatformStrategy):
         natively by ``pathlib.Path``.
 
         Returns:
-            Resolved ProgramData root directory.
+            The pinned system root, else the resolved ProgramData root directory.
         """
-        return program_data_root(self.ctx.env)
+        return self._system_root(lambda: program_data_root(self.ctx.env))
 
     def _appdata_root(self) -> Path:
         """Return the user AppData root used for ``%APPDATA%`` lookups.

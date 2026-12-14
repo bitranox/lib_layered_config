@@ -14,6 +14,7 @@ Contents:
     - ``deploy_destination``: the one file a deploy writes for a layer
     - ``_collect_layer``: shared helper for enumerating config files
     - ``override_root``: a ``LIB_LAYERED_CONFIG_*`` root override, refused when it is not rooted
+    - ``rooted_system_root``: a caller-pinned system root, refused when it is not rooted
     - ``_ALLOWED_EXTENSIONS``: supported config file extensions
 """
 
@@ -43,6 +44,7 @@ __all__ = [
     "deploy_destination",
     "home_directory",
     "override_root",
+    "rooted_system_root",
 ]
 
 
@@ -135,6 +137,26 @@ def override_root(env: Mapping[str, str], name: str, default: Callable[[], Path]
     return Path(value)
 
 
+def rooted_system_root(root: Path) -> Path:
+    """Return *root*, the folder a caller pins the app and host layers under, once it is rooted.
+
+    The same rule as :func:`override_root`: a rooted path is enough, so ``/etc`` is accepted on
+    every OS, while a path with no root would put every layer path under the working directory.
+
+    Raises:
+        LayerRootNotAbsoluteError: *root* has no root (empty, ``rel/etc``, a drive-relative ``C:x``).
+
+    Examples:
+        >>> rooted_system_root(Path("/opt/etc")).as_posix()
+        '/opt/etc'
+    """
+    if not root.root:
+        raise LayerRootNotAbsoluteError(
+            f"The system root '{escape_controls(str(root))}' is not an absolute path; pass an absolute path"
+        )
+    return root
+
+
 #: Supported structured configuration file extensions used when expanding
 #: ``config.d`` directories.
 _ALLOWED_EXTENSIONS = (".toml", ".yaml", ".yml", ".json")
@@ -164,6 +186,8 @@ class PlatformContext:
         host_file_name: ``<hostname>.toml`` for host-specific configuration lookups, or ``None``
             when the machine's hostname cannot name a file, which turns the host layer off.
         profile: Optional profile name for environment-specific configurations.
+        system_root: The folder the app and host layers sit under, pinned by the caller; ``None``
+            takes it from the platform's default and its environment overrides.
     """
 
     vendor: str
@@ -173,6 +197,7 @@ class PlatformContext:
     env: Mapping[str, str]
     host_file_name: str | None
     profile: str | None = None
+    system_root: Path | None = None
 
 
 class PlatformStrategy(abc.ABC):
@@ -207,6 +232,16 @@ class PlatformStrategy(abc.ABC):
         if self.ctx.profile:
             return Path("profile") / self.ctx.profile
         return Path()
+
+    def _system_root(self, from_environment: Callable[[], Path]) -> Path:
+        """Return the pinned system root, or ask *from_environment* when none is pinned.
+
+        *from_environment* is called only without a pinned root, so a pinned root reads no
+        variable at all: neither a ``LIB_LAYERED_CONFIG_*`` override nor ``ProgramData``.
+        """
+        if self.ctx.system_root is not None:
+            return self.ctx.system_root
+        return from_environment()
 
     @abc.abstractmethod
     def app_dirs(self) -> tuple[Path, ...]:

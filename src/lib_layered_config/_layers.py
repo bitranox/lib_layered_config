@@ -6,6 +6,9 @@ loading, environment ingestion, and defaults injection before passing
 
 Contents:
 - ``collect_layers``: orchestrator yielding snapshots lazily, one parsed file at a time.
+- ``collect_file_layers``: the file part of that sequence (defaults, then the chosen app, host
+  and user layers); ``collect_layers`` is built on it, so the two cannot read files differently.
+- ``FILE_LAYERS``: the layers read from files a resolver finds, in merge order.
 - ``collect_deploy_layers``: the narrower set that decides deploy modes (no dotenv,
   the files a deploy writes skipped, no ``app_*``/``host_*`` mode from a user-layer file).
 - ``merge_or_empty``: convenience wrapper combining collect/merge behaviour.
@@ -57,7 +60,18 @@ _FILE_LOADERS: Final = MappingProxyType(
     }
 )
 
-__all__ = ["collect_deploy_layers", "collect_layers", "merge_or_empty", "parse_with_dot_d"]
+#: The layers read from files a resolver finds, in merge order. The defaults layer is a file too,
+#: but the caller names it (``default_file``) rather than a resolver finding it.
+FILE_LAYERS: Final = (Layer.APP, Layer.HOST, Layer.USER)
+
+__all__ = [
+    "FILE_LAYERS",
+    "collect_deploy_layers",
+    "collect_file_layers",
+    "collect_layers",
+    "merge_or_empty",
+    "parse_with_dot_d",
+]
 
 
 def collect_layers(
@@ -85,6 +99,31 @@ def collect_layers(
         start_dir=start_dir,
         dotenv_path=dotenv_path,
     )
+
+
+def collect_file_layers(
+    *,
+    resolver: DefaultPathResolver,
+    default_file: Path | None,
+    layers: frozenset[Layer] = frozenset(FILE_LAYERS),
+) -> Iterator[LayerSnapshot]:
+    """Yield the defaults snapshots, then those of each layer of *layers* (app, host, user), in merge order.
+
+    Lazy as :func:`collect_layers`, which yields exactly these before its dotenv and environment
+    layers. A layer left out of *layers* is not resolved at all, so an unknown home directory does
+    not matter to a read without the user layer.
+
+    Args:
+        resolver: Path resolver supplying candidate paths per layer.
+        default_file: The defaults file, or ``None`` for no defaults layer.
+        layers: The filesystem layers to read, a subset of :data:`FILE_LAYERS`; the merge order is
+            fixed whatever order they were chosen in.
+
+    Yields:
+        LayerSnapshot: One per non-empty file, ``.d`` files included.
+    """
+    yield from _default_snapshots(default_file)
+    yield from _filesystem_snapshots(resolver, layers=layers)
 
 
 def collect_deploy_layers(
@@ -174,8 +213,7 @@ def _snapshots_in_merge_sequence(
     Yields:
         LayerSnapshot: Snapshot tuples ready for the merge policy.
     """
-    yield from _default_snapshots(default_file)
-    yield from _filesystem_snapshots(resolver)
+    yield from collect_file_layers(resolver=resolver, default_file=default_file)
     yield from _dotenv_snapshots(dotenv_loader, start_dir, dotenv_path=dotenv_path)
     yield from _env_snapshots(env_loader, slug)
 
@@ -266,21 +304,23 @@ def _refuse_an_unloadable_default_file(path: Path) -> None:
 def _filesystem_snapshots(
     resolver: DefaultPathResolver,
     *,
-    skip: frozenset[Path] = frozenset(),
+    layers: frozenset[Layer],
 ) -> Iterator[LayerSnapshot]:
     """Yield filesystem-backed layer snapshots in precedence order.
 
     Args:
         resolver: Path resolver supplying candidate paths per layer.
-        skip: Resolved paths that are not loaded (empty for every normal read).
+        layers: The layers to read; the resolver is not asked for any other.
 
     Yields:
-        LayerSnapshot: Snapshots for ``app``/``host``/``user`` layers.
+        LayerSnapshot: Snapshots for the ``app``/``host``/``user`` layers in *layers*.
     """
     for layer, paths in _filesystem_layer_paths(resolver):
+        if layer not in layers:
+            continue
         # Streamed, so the layer's file count is noted after its files, not before.
         files = 0
-        for snapshot in _snapshots_from_paths(layer, paths(), skip=skip):
+        for snapshot in _snapshots_from_paths(layer, paths()):
             files += 1
             yield snapshot
         if files:
