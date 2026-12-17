@@ -4,24 +4,28 @@ Every key placed by ``build_nested`` used to be matched case-insensitively again
 already in its table, so N siblings cost N*N/2 comparisons: 30,000 keys took about 10 seconds,
 which an ``.env`` file or an environment of that size turns into a startup stall.
 
-The bound is wall clock on purpose. The quadratic path takes about 10 s here and the linear one
-about 0.05 s, so a limit of 2.5 s leaves a slow CI runner room and still fails the old code by a
-wide margin.
+The test bounds how the time GROWS, not the time itself: 30,000 keys take about 0.05 s here, yet a
+loaded Windows host on Python 3.10 under coverage needed more than the 2.5 s once allowed.
 """
 
 from __future__ import annotations
 
 import re
-import time
 import tracemalloc
-from typing import TypeGuard
+from typing import TYPE_CHECKING, TypeGuard
 
 import pytest
 
 from lib_layered_config.adapters._nested_keys import NestedEntry, build_nested
+from tests.support.growth import cost_growth_per_item
 
-_SIBLINGS = 30_000
-_LIMIT_SECONDS = 2.5
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+_SMALL = 1_000
+_LARGE = 8_000
+#: A key costs about the same at both sizes on the linear path and 7x to 8x as much on a quadratic one.
+_MAX_GROWTH = 4.0
 
 
 def _is_table(value: object) -> TypeGuard[dict[str, object]]:
@@ -31,16 +35,19 @@ def _is_table(value: object) -> TypeGuard[dict[str, object]]:
 @pytest.mark.os_agnostic
 @pytest.mark.parametrize("prefix", ["", "DB__"], ids=["top_level", "under_a_table"])
 def test_many_sibling_keys_are_placed_in_linear_time(prefix: str) -> None:
-    rows = [NestedEntry(f"{prefix}K{i}", i, f"{prefix}K{i}") for i in range(_SIBLINGS)]
+    def placing(count: int) -> Callable[[], None]:
+        rows = [NestedEntry(f"{prefix}K{i}", i, f"{prefix}K{i}") for i in range(count)]
 
-    started = time.perf_counter()
-    built = build_nested(rows, error_cls=ValueError)
-    elapsed = time.perf_counter() - started
+        def place() -> None:
+            built = build_nested(rows, error_cls=ValueError)
+            table = built["db"] if prefix else built
+            assert _is_table(table)
+            assert len(table) == count
 
-    table = built["db"] if prefix else built
-    assert _is_table(table)
-    assert len(table) == _SIBLINGS
-    assert elapsed < _LIMIT_SECONDS, f"{_SIBLINGS} siblings took {elapsed:.2f}s"
+        return place
+
+    growth = cost_growth_per_item(placing, small=_SMALL, large=_LARGE)
+    assert growth < _MAX_GROWTH, f"a key cost {growth:.1f}x as much among {_LARGE} siblings as among {_SMALL}"
 
 
 @pytest.mark.os_agnostic
