@@ -5,76 +5,92 @@ Redaction masks the password of every URL in a string value, so it searches the 
 positions when no ``://`` follows the run: 20,000 letters took about 3 s, and a long token or base64
 blob in a configuration value would stall every redacted view.
 
-The bound is wall clock on purpose. At 40,000 letters the linear search takes about 1 ms and the
-quadratic one about 12 s, so a limit of 1 s leaves a slow CI runner room and still fails the old code
-by a wide margin.
+The tests bound how the time GROWS, not the time itself: a fixed limit measures the machine and the
+coverage tracer. The scan of 40,000 URLs runs about five times slower under coverage's ``sys.settrace``
+core, the one used before Python 3.14, and a 1 s limit failed there on slow runners at every length
+alike.
 """
 
 from __future__ import annotations
 
-import time
+from typing import TYPE_CHECKING
 
 import pytest
 
 from lib_layered_config.domain.redaction import REDACTED_PLACEHOLDER, redact_mapping
+from tests.support.growth import cost_growth_per_item
 
-_LETTERS = 40_000
-_LIMIT_SECONDS = 1.0
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+_SMALL = 2_500
+_LARGE = 40_000
+#: A character costs about the same at both sizes on the linear scan and 10x to 16x as much on a quadratic one.
+_MAX_GROWTH = 4.0
+
+
+def _assert_linear(case: Callable[[int], tuple[str, str]]) -> None:
+    """*case* returns a value of the given size and what redaction shows for it."""
+
+    def redaction_of(size: int) -> Callable[[], None]:
+        value, shown = case(size)
+
+        def redact() -> None:
+            assert redact_mapping({"note": value})["note"] == shown
+
+        return redact
+
+    growth = cost_growth_per_item(redaction_of, small=_SMALL, large=_LARGE, rounds=3)
+    assert growth < _MAX_GROWTH, f"a character cost {growth:.1f}x as much in the {_LARGE // _SMALL}x longer value"
 
 
 @pytest.mark.os_agnostic
 @pytest.mark.parametrize(
-    "prefix",
+    ("unit", "gap"),
     [
-        "a" * _LETTERS + "! ",
-        "a:" * (_LETTERS // 2),
-        "x://" * (_LETTERS // 4) + " ",
+        ("a", "! "),
+        ("a:", ""),
+        ("x://", " "),
         # One run per character class a scheme may hold, each glued to the URL, so no class is left
         # out of the bound: a scan that treats one of them differently is quadratic on that run alone.
-        "a1" * (_LETTERS // 2),
-        "a." * (_LETTERS // 2),
-        "a-" * (_LETTERS // 2),
-        "a+" * (_LETTERS // 2),
-        "1:" * (_LETTERS // 2),
-        "a1:" * (_LETTERS // 3),
+        ("a1", ""),
+        ("a.", ""),
+        ("a-", ""),
+        ("a+", ""),
+        ("1:", ""),
+        ("a1:", ""),
     ],
     ids=["letters", "scheme-like-chain", "many-schemes", "digits", "dots", "dashes", "pluses", "digit-colons", "mixed"],
 )
-def test_a_long_run_before_a_url_is_scanned_in_linear_time(prefix: str) -> None:
-    value = prefix + "x://u:pw@h"
+def test_a_long_run_before_a_url_is_scanned_in_linear_time(unit: str, gap: str) -> None:
+    def case(length: int) -> tuple[str, str]:
+        prefix = unit * (length // len(unit)) + gap
+        return f"{prefix}x://u:pw@h", f"{prefix}x://u:{REDACTED_PLACEHOLDER}@h"
 
-    started = time.perf_counter()
-    redacted = redact_mapping({"note": value})
-    elapsed = time.perf_counter() - started
-
-    assert redacted["note"] == f"{prefix}x://u:{REDACTED_PLACEHOLDER}@h"
-    assert elapsed < _LIMIT_SECONDS, f"{len(prefix)} characters took {elapsed:.2f}s"
+    _assert_linear(case)
 
 
-# At 40,000 a scan that searches again for a list separator it already knows is missing takes about 8 s,
-# against a few milliseconds for the linear scan. Searching again for a missing '@' is quadratic too but
-# stays under the bound (str.find: 0.07 s here, 0.7 s at 800,000 characters); a growth-ratio test that
-# would catch it was left out as too noisy on a loaded CI runner.
-_COUNT = 40_000
-
-
+# A scan that searches again for a list separator it already knows is missing is caught here. Searching
+# again for a missing '@' is quadratic too but is not: str.find is so fast that at these sizes the growth
+# stays under the bound (3.8x at most).
 @pytest.mark.os_agnostic
 @pytest.mark.parametrize(
-    ("value", "shown"),
+    ("head", "unit", "tail", "masked"),
     [
-        ("https://u:" + "a://" * _COUNT + "@h", f"https://u:{REDACTED_PLACEHOLDER}@h"),
-        ("x://" * _COUNT + "@h", f"x://x:{REDACTED_PLACEHOLDER}@h"),
+        ("https://u:", "a://", "@h", f"https://u:{REDACTED_PLACEHOLDER}@h"),
+        ("", "x://", "@h", f"x://x:{REDACTED_PLACEHOLDER}@h"),
         # Each 'ua://' opens a URL (a scheme character before every '://'), with no '@' anywhere after it.
-        ("ua://" * _COUNT, "ua://" * _COUNT),
+        ("", "ua://", "", None),
         # Each 'ua://' opens a URL whose '@' lies beyond a list separator.
-        ("ua://" * _COUNT + ",@h", "ua://" * _COUNT + ",@h"),
+        ("", "ua://", ",@h", None),
     ],
     ids=["user-info-chain", "schemes-then-at", "no-at", "separator-before-at"],
 )
-def test_a_long_chain_of_user_info_markers_is_scanned_in_linear_time(value: str, shown: str) -> None:
-    started = time.perf_counter()
-    redacted = redact_mapping({"note": value})
-    elapsed = time.perf_counter() - started
+def test_a_long_chain_of_user_info_markers_is_scanned_in_linear_time(
+    head: str, unit: str, tail: str, masked: str | None
+) -> None:
+    def case(count: int) -> tuple[str, str]:
+        value = head + unit * count + tail
+        return value, value if masked is None else masked
 
-    assert redacted["note"] == shown
-    assert elapsed < _LIMIT_SECONDS, f"{len(value)} characters took {elapsed:.2f}s"
+    _assert_linear(case)

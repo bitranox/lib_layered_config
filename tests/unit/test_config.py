@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import json
-import time
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
 from lib_layered_config.domain import config as config_module
 from lib_layered_config.domain.config import OVERRIDE_LAYER, Config, SourceInfo
 from lib_layered_config.domain.redaction import REDACTED_PLACEHOLDER, NotSensitiveKeys
+from tests.support.growth import cost_growth_per_item
 from tests.support.os_markers import os_agnostic
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 def make_config() -> Config:
@@ -467,27 +470,21 @@ def test_a_third_argument_that_is_not_a_declaration_is_refused_at_construction()
         Config({"a": 1}, {}, cast("NotSensitiveKeys", ["a"]))
 
 
-def _best_override_seconds(dots: int) -> float:
-    """The fastest of three with_overrides calls beside one key whose NAME holds *dots* dots."""
+def _override_beside_a_dotted_name(dots: int) -> Callable[[], Config]:
+    """A with_overrides call beside one key whose NAME holds *dots* dots."""
     name = ".".join(["a"] * (dots + 1))
     meta = {
         name: SourceInfo(layer="app", path=None, key=name),
         "db.h": SourceInfo(layer="app", path=None, key="db.h"),
     }
     config = Config({name: 1, "db": {"h": 1}}, meta)
-    timings: list[float] = []
-    for _ in range(3):
-        started = time.perf_counter()
-        config.with_overrides({"db": {"h": 2}})
-        timings.append(time.perf_counter() - started)
-    return min(timings)
+    return lambda: config.with_overrides({"db": {"h": 2}})
 
 
 @os_agnostic
 def test_with_overrides_time_is_linear_in_the_dots_of_a_key_name() -> None:
     """User decision 2026-11-16 (R3-F1): checking whether a key lies below a replaced path joined
     the key's text again at every dot, so four times the dots took sixteen times as long."""
-    small = _best_override_seconds(4_000)
-    large = _best_override_seconds(16_000)
+    growth = cost_growth_per_item(_override_beside_a_dotted_name, small=2_000, large=32_000)
 
-    assert large / small < 8.0, f"4x the dots took {large / small:.1f}x the time ({small:.4f}s -> {large:.4f}s)"
+    assert growth < 4.0, f"a dot cost {growth:.1f}x as much among 32000 as among 2000"

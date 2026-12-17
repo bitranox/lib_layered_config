@@ -5,33 +5,28 @@ provenance entry for the keys below it, so N replacements over N entries cost N*
 took about 4 seconds, and the time quadrupled with each doubling.
 
 The test bounds how the time GROWS, not the time itself: a fixed limit measured the machine, and an
-older CPU runs this merge about 9x slower per container whatever the size. Eight times the
-containers take about 8x the time on the linear path and about 50x on a quadratic one (measured on
-Linux and Windows, best of three runs each), so a limit of 20x leaves room for noise either way.
+older CPU runs this merge about 9x slower per container whatever the size.
 """
 
 from __future__ import annotations
 
-import sys
-import time
 import tracemalloc
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from lib_layered_config.application.merge import LayerSnapshot, merge_layers
 from lib_layered_config.domain.identifiers import Layer
+from tests.support.growth import cost_growth_per_item
 
-_SMALL = 1_000
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+_SMALL = 500
 _LARGE = 8_000
-_MAX_GROWTH = 20.0
-_RUNS = 3
-
-#: The clock the merges are timed with. Off Windows the thread's CPU time: under a parallel test run
-#: on a loaded host, wall-clock time also counts the moments the thread waited for a CPU, and the
-#: growth read 24.7x for the linear merge (load average 105). Windows keeps the wall clock: its
-#: thread time advances in 15.6 ms ticks, too coarse for the small merge (about 40 ms).
-_CLOCK = time.perf_counter if sys.platform == "win32" else time.thread_time
+#: A container costs about the same at both sizes on the linear path and about 8x as much on a quadratic one.
+_MAX_GROWTH = 4.0
 
 
 def _shapes(kind: str, count: int) -> tuple[dict[str, object], dict[str, object]]:
@@ -40,31 +35,25 @@ def _shapes(kind: str, count: int) -> tuple[dict[str, object], dict[str, object]
     return {f"t{i}": [1] for i in range(count)}, {f"t{i}": {"x": 1} for i in range(count)}
 
 
-def _best_merge_seconds(kind: str, count: int) -> float:
-    """The fastest of a few merges of *count* replaced containers: the least disturbed by other load."""
-    timings: list[float] = []
-    for _ in range(_RUNS):
-        low, high = _shapes(kind, count)
-        layers = [
-            LayerSnapshot(Layer.APP, low, Path("/opt/app.toml")),
-            LayerSnapshot(Layer.USER, high, Path("/opt/user.toml")),
-        ]
-        started = _CLOCK()
-        result = merge_layers(layers)
-        timings.append(_CLOCK() - started)
-        assert len(result.data) == count
-    return min(timings)
+def _merge_of(kind: str, count: int) -> Callable[[], None]:
+    low, high = _shapes(kind, count)
+    layers = [
+        LayerSnapshot(Layer.APP, low, Path("/opt/app.toml")),
+        LayerSnapshot(Layer.USER, high, Path("/opt/user.toml")),
+    ]
+
+    def merge() -> None:
+        assert len(merge_layers(layers).data) == count
+
+    return merge
 
 
 @pytest.mark.os_agnostic
 @pytest.mark.parametrize("kind", ["table_to_value", "list_to_table"])
 def test_many_replaced_containers_are_merged_in_linear_time(kind: str) -> None:
-    small = _best_merge_seconds(kind, _SMALL)
-    large = _best_merge_seconds(kind, _LARGE)
+    growth = cost_growth_per_item(lambda count: _merge_of(kind, count), small=_SMALL, large=_LARGE)
 
-    growth = large / small
-    times = f"{small:.3f}s for {_SMALL}, {large:.3f}s for {_LARGE}"
-    assert growth < _MAX_GROWTH, f"{_LARGE // _SMALL}x the containers took {growth:.1f}x the time ({times})"
+    assert growth < _MAX_GROWTH, f"a container cost {growth:.1f}x as much among {_LARGE} as among {_SMALL}"
 
 
 @pytest.mark.os_agnostic
