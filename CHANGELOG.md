@@ -6,6 +6,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Docs
+
+- The `python-layered-config` skill: corrections and additions from field reports, matching its twin in the
+  bitranox-skills marketplace (12.12.0). Plugin 9.2.1.
+
 ### Fixed
 
 - The `yaml` extra no longer accepts PyYAML 6.0.5. That release reads only the last of two `<<` merge
