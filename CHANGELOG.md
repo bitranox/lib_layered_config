@@ -6,6 +6,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The `yaml` extra no longer accepts PyYAML 6.0.5. That release reads only the last of two `<<` merge
+  keys in one mapping, so a YAML file lost the settings the first one merges in, with no error.
+
 ## [9.2.0] - 2026-12-14
 
 ### Added

@@ -75,7 +75,7 @@ dev = [
   "import-linter>=2.15",
   "bandit>=1.9.4",
   "pip-audit>=2.10.1",
-  "PyYAML>=6.0.4",
+  "PyYAML>=6.0.4,!=6.0.5",  # see the yaml extra
   "pyright[nodejs]>=1.1.414",
   "pytest>=9.2.0",
   "pytest-asyncio>=1.5.0",
@@ -89,7 +89,9 @@ dev = [
   "hatchling>=1.33.0",
 ]
 yaml = [
-  "PyYAML>=6.0.4"
+  # 6.0.5 reads only the last of two `<<` merge keys in one mapping, so a file loses the settings the
+  # first one merges in, with no error (yaml/pyyaml issue 1049).
+  "PyYAML>=6.0.4,!=6.0.5"
 ]
 rtoml = ["rtoml>=0.14.0"]
 
