@@ -6,6 +6,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [9.2.1] - 2026-12-17
+
 ### Docs
 
 - The `python-layered-config` skill: corrections and additions from field reports, matching its twin in the
