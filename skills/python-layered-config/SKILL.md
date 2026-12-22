@@ -439,6 +439,14 @@ lets `FileNotFoundError` and `PermissionError` through as themselves. Wrong-argu
   (`HOME` unset and no passwd entry, as for a container user). `deploy_config` and
   `deploy_config_paths` raise it for the `user` target; a read skips the user layer and warns.
 
+**Settings only an administrator may decide** (an update source, the program an update installs):
+`read_file_layers(vendor=..., app=..., slug=..., system_root="/etc", default_file=...)` reads the
+defaults file and the app and host layers below `system_root`, and nothing a user can set: no
+`.env`, no `<SLUG>___` variables, no variable that moves a root (`LIB_LAYERED_CONFIG_ETC`,
+`ProgramData`), and the user layer only when `layers=` names it. Take `system_root` from a source
+the user cannot change: `/etc`, `/Library/Application Support`, or on Windows the machine's
+ProgramData folder as the system stores it, not the process's `ProgramData` variable.
+
 **Redaction helpers.** `is_sensitive("smtp_password")` -> `True` checks one key NAME against the
 built-in patterns (a field named just `key` is not sensitive). The patterns are `password`,
 `passwd`, `passphrase`, `pwd`, `pass`, `secret`, `token`, `credential`, `apikey`, `privatekey`,

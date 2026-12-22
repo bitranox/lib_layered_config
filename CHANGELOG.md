@@ -6,6 +6,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Docs
+
+- The `python-layered-config` skill (plugin 9.2.2): `read_file_layers` for a setting only an
+  administrator may decide.
+
 ## [9.2.1] - 2026-12-17
 
 ### Docs
