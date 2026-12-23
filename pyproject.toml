@@ -71,7 +71,7 @@ dev = [
   "coverage[toml]>=7.16.2",
   "httpx2>=2.14.0",
   "hypothesis>=6.168.5,<6.169; python_version<'3.11'",  # 6.169 requires Python 3.11
-  "hypothesis>=6.170.40; python_version>='3.11'",
+  "hypothesis>=6.177.0; python_version>='3.11'",
   "import-linter>=2.15",
   "bandit>=1.9.4",
   "pip-audit>=2.10.1",
@@ -80,12 +80,12 @@ dev = [
   "pytest>=9.2.0",
   "pytest-asyncio>=1.5.0",
   "pytest-cov>=7.1.0",
-  "pytest-xdist>=3.8.0",
-  "ruff>=0.17.6",
+  "pytest-xdist>=3.9.0",
+  "ruff>=0.17.7",
   "textual>=8.2.8",
   "twine>=7.0.0",
   "certifi>=2026.11.20",         # PYSEC-2026-4320
-  "filelock>=4.4.2; python_version >= '3.11'", # CVE-2026-112906, -112940, -112914, via cachecontrol; 4.2.1 needs 3.11, so 3.10 keeps 4.1.x
+  "filelock>=4.6.1; python_version >= '3.11'", # CVE-2026-112906, -112940, -112914, via cachecontrol; 4.2.1 needs 3.11, so 3.10 keeps 4.1.x
   "hatchling>=1.33.0",
 ]
 yaml = [
